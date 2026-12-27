@@ -3,7 +3,7 @@ import { createCanvas, Image, loadImage } from "@napi-rs/canvas";
 import { charge, estimate, simulated, packs } from "../src/billing";
 import { categories } from "../src/catalog";
 import { pencil, splitSheet } from "../src/engine";
-import { generate, defaults, request } from "../src/providers";
+import { generate, defaults, request, restoreKeys } from "../src/providers";
 beforeAll(() => {
   vi.stubGlobal("document", { createElement: () => createCanvas(1, 1) });
   vi.stubGlobal("Image", Image);
@@ -149,10 +149,75 @@ describe("Contratos HTTP con respuestas simuladas", () => {
           gemini ? "x-goog-api-key" : "Authorization",
         ),
       ).toBe(gemini ? "prueba" : openai ? "Bearer prueba" : "Key prueba");
-      if (openai)
-        expect((options?.body as FormData).get("prompt")).toBe(input.prompt);
-      else expect(String(options?.body)).toContain(input.prompt);
+      if (openai) {
+        const form = options?.body as FormData;
+        expect(form.get("prompt")).toBe(input.prompt);
+        expect(form.get("quality")).toBe("medium");
+      } else {
+        expect(String(options?.body)).toContain(input.prompt);
+        if (!gemini) {
+          const body = JSON.parse(String(options?.body));
+          expect(body.image_urls).toEqual([photo]);
+          expect(body.image_url).toBeUndefined();
+          expect(body.aspect_ratio).toBe("1:1");
+        }
+      }
       mock.mockReset();
     },
   );
+});
+
+describe("Orden de proveedores y errores reales", () => {
+  it("ofrece fal.ai con Nano Banana 3 primero y OpenAI de respaldo", () => {
+    expect(defaults.map((p) => [p.name, p.model, p.usd])).toEqual([
+      ["fal.ai", "google/nano-banana-3/edit", 0.065],
+      ["OpenAI Images", "gpt-image-2.6-flare", 0.12],
+      ["Google Gemini", "gemini-nano-banana-3", 0.065],
+      ["Local", "Lápiz", 0],
+    ]);
+  });
+  it("recupera las claves guardadas por nombre o por el orden anterior", () => {
+    expect(restoreKeys(["g", "o", "f", ""]).map((p) => p.key)).toEqual([
+      "f",
+      "o",
+      "g",
+      "",
+    ]);
+    expect(
+      restoreKeys({ "fal.ai": "f2", "Google Gemini": "g2" }).map((p) => p.key),
+    ).toEqual(["f2", "", "g2", ""]);
+    expect(restoreKeys(null).every((p) => p.key === "")).toBe(true);
+  });
+  it("pide una cuadrícula sin marcos sobre fondo blanco continuo", () => {
+    const { prompt } = request("", categories[0]);
+    for (const t of ["#FFFFFF", "CERO marcos", "CERO líneas divisorias"])
+      expect(prompt).toContain(t);
+  });
+  it("envía image_url a Kontext y muestra el detalle del error sin la clave", async () => {
+    const fal = {
+      ...defaults[0],
+      model: "fal-ai/flux-pro/kontext",
+      key: "secreta",
+    };
+    const mock = vi.mocked(fetch);
+    mock.mockResolvedValueOnce(
+      Response.json(
+        { detail: "modelo no disponible " + "x".repeat(300) },
+        { status: 404 },
+      ),
+    );
+    await expect(
+      generate(fal, request("data:image/jpeg;base64,AA==", categories[0])),
+    ).rejects.toThrow(/^Error 404: modelo no disponible x+…$/);
+    const body = JSON.parse(String(mock.mock.calls[0][1]?.body));
+    expect(body.image_url).toBe("data:image/jpeg;base64,AA==");
+    expect(body.image_urls).toBeUndefined();
+    mock.mockResolvedValueOnce(
+      new Response("clave secreta rechazada", { status: 401 }),
+    );
+    await expect(
+      generate(fal, request("data:image/jpeg;base64,AA==", categories[0])),
+    ).rejects.toThrow("Error 401: clave [clave oculta] rechazada");
+    mock.mockReset();
+  });
 });

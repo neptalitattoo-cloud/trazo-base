@@ -1,10 +1,16 @@
 import { useState } from "react";
 import { categories, art } from "./catalog";
 import { Modal, Photo, Slider } from "./components";
-import { models, generate, request, type Provider } from "./providers";
+import {
+  models,
+  generate,
+  request,
+  storeKeys,
+  type Provider,
+} from "./providers";
 import { normalize } from "./engine";
 import { estimate } from "./billing";
-type Result = { p: Provider; ms: number; frames: string[] };
+type Result = { p: Provider; ms: number; frames: string[]; error?: string };
 export const storageKey = "trazo-base.claves";
 export function Lab({
   providers,
@@ -24,13 +30,16 @@ export function Lab({
     [step, move] = useState(1),
     [rate, exchange] = useState(0.92),
     [coin, price] = useState(0.28),
-    [custom, edit] = useState(!models.includes(providers[0].model)),
+    [custom, edit] = useState(
+      !models.includes(
+        providers.find((p) => p.name === "Google Gemini")?.model ?? "",
+      ),
+    ),
     [error, msg] = useState("");
   function persist(ps: Provider[], save = remember) {
     update(ps);
     keep(save);
-    if (save)
-      localStorage.setItem(storageKey, JSON.stringify(ps.map((p) => p.key)));
+    if (save) localStorage.setItem(storageKey, storeKeys(ps));
     else localStorage.removeItem(storageKey);
   }
   function patch(i: number, values: Partial<Provider>) {
@@ -49,10 +58,15 @@ export function Lab({
             .filter((_, i) => selected.includes(i))
             .map(async (p) => {
               const t = performance.now();
-              const frames = await generate(p, input).catch(() => []);
+              let error = "";
+              const frames = await generate(p, input).catch((e: unknown) => {
+                error = e instanceof Error ? e.message : String(e);
+                return [];
+              });
               return {
                 p: { ...p, key: p.key ? "real" : "" },
                 frames,
+                error,
                 ms: Math.round(performance.now() - t),
               };
             }),
@@ -108,7 +122,7 @@ export function Lab({
                   />
                   {p.name} {i < 3 && (p.key ? "· API real" : "· Demo")}
                 </label>
-                {i === 0 && (
+                {p.name === "Google Gemini" && (
                   <>
                     <select
                       aria-label="Modelo Gemini"
@@ -228,13 +242,15 @@ export function Lab({
         <>
           <Slider step={step} set={move} />
           <div className="results">
-            {results.map(({ p, frames }) => (
+            {results.map(({ p, frames, error }) => (
               <div key={p.name}>
                 <strong>{p.name}</strong>
                 {frames.length ? (
                   <img alt={p.name + " paso " + step} src={frames[step - 1]} />
                 ) : (
-                  <p>Error de API. Revisa modelo, clave y conexión.</p>
+                  <p role="alert">
+                    {error || "Error de API."} Revisa modelo, clave y conexión.
+                  </p>
                 )}
               </div>
             ))}

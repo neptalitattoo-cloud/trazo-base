@@ -47,14 +47,14 @@ Para preparar los recursos web de Capacitor ejecuta `VITE_BASE=/ npm run build`.
 
 En **Ajustes → Comparar modelos (Lab API)** elige al menos dos opciones. Se comparten foto, categoría e instrucciones. Las solicitudes se inician en paralelo y cada resultado conserva su latencia. El deslizador sincroniza los pasos. La tabla permite comparar precios estimados por lámina.
 
-| Proveedor | Modelo inicial | Autenticación |
-| --- | --- | --- |
-| Google Gemini | `gemini-nano-banana-3` | `x-goog-api-key` |
-| OpenAI Images | `gpt-image-2.6-flare` | Bearer |
-| fal.ai | `fal-ai/flux-pro/kontext` | Key |
-| Local | Lápiz | Sin clave |
+| Proveedor                | Modelo inicial                          | Autenticación    |
+| ------------------------ | --------------------------------------- | ---------------- |
+| fal.ai (principal)       | `google/nano-banana-3/edit`             | Key              |
+| OpenAI Images (respaldo) | `gpt-image-2.6-flare`, calidad `medium` | Bearer           |
+| Google Gemini            | `gemini-nano-banana-3`                  | `x-goog-api-key` |
+| Local                    | Lápiz                                   | Sin clave        |
 
-El selector de Gemini admite un ID personalizado. Los adaptadores de `src/providers/` solicitan una cuadrícula 3 × 3 y recortan por filas. La uniformidad de las celdas depende de la respuesta. Sin clave, cada demo reutiliza el motor local y las imágenes coinciden. El tiempo de demo solo mide la ejecución local.
+El selector de Gemini admite un ID personalizado. En fal.ai, los modelos cuyo nombre contiene `nano-banana` reciben la foto en `image_urls`; los demás, como `fal-ai/flux-pro/kontext`, la reciben en `image_url`. Si el proveedor responde con error, se muestra el código HTTP y un fragmento del mensaje. Los adaptadores de `src/providers/` solicitan una cuadrícula 3 × 3 sin marcos sobre un fondo blanco continuo y recortan por filas. La uniformidad de las celdas depende de la respuesta. Sin clave, cada demo reutiliza el motor local y las imágenes coinciden. El tiempo de demo solo mide la ejecución local.
 
 **Introducir una clave activa peticiones reales al generar**, tanto en el laboratorio como en el visor con ese proveedor. Pueden generar cargos y enviar la referencia fuera del dispositivo. No se han probado servicios de pago. La disponibilidad de modelos, permisos, CORS y formatos depende del proveedor. Usa claves de prueba restringidas. Por defecto desaparecen al recargar. **Recordar** las guarda en texto claro en localStorage, accesible a otras páginas del mismo origen, incluidas las del mismo dominio de github.io. **Borrar claves** limpia la memoria de la app y el almacenamiento. En producción conviene usar un servidor intermediario y mantener las credenciales fuera del navegador.
 

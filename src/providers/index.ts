@@ -5,21 +5,58 @@ export const models = [
   "gemini-3.1-flash-image",
   "gemini-3-pro-image",
 ];
+// Orden anterior a la comparativa real; solo sirve para leer claves guardadas por índice.
+const legacyOrder = ["Google Gemini", "OpenAI Images", "fal.ai", "Local"];
 export const defaults = [
-  { name: "Google Gemini", model: models[0], usd: 0.07 },
-  { name: "OpenAI Images", model: "gpt-image-2.6-flare", usd: 0.08 },
-  { name: "fal.ai", model: "fal-ai/flux-pro/kontext", usd: 0.04 },
+  { name: "fal.ai", model: "google/nano-banana-3/edit", usd: 0.065 },
+  { name: "OpenAI Images", model: "gpt-image-2.6-flare", usd: 0.12 },
+  { name: "Google Gemini", model: models[0], usd: 0.065 },
   { name: "Local", model: "Lápiz", usd: 0 },
 ].map((p) => ({ ...p, key: "" }));
 export type Provider = (typeof defaults)[number];
+// Las claves recordadas se guardan por nombre de proveedor para que un cambio
+// de orden no las asigne a otro proveedor. Los arrays antiguos se leen por el orden anterior.
+export function restoreKeys(saved: unknown): Provider[] {
+  const byName: Record<string, unknown> = {};
+  if (Array.isArray(saved))
+    legacyOrder.forEach((n, i) => (byName[n] = saved[i]));
+  else if (saved && typeof saved === "object") Object.assign(byName, saved);
+  return defaults.map((p) => ({
+    ...p,
+    key: typeof byName[p.name] === "string" ? (byName[p.name] as string) : "",
+  }));
+}
+export const storeKeys = (ps: Provider[]) =>
+  JSON.stringify(Object.fromEntries(ps.map((p) => [p.name, p.key])));
 export function request(photo: string, category: Category) {
   return {
     photo,
     category,
-    prompt: `Crea una lámina cuadrada de 3 × 3 celdas iguales, sin márgenes, líneas divisorias ni texto. Repite el sujeto de la foto con idéntico encuadre en las nueve celdas. Tema: ${category.name}. Muestra la progresión acumulativa a lápiz sobre blanco, de izquierda a derecha por filas: ${category.steps.join(" ")}`,
+    prompt: `Dibuja una cuadrícula de 3 × 3 con nueve dibujos a lápiz sobre UN SOLO fondo blanco puro continuo (#FFFFFF) que ocupe toda la lámina cuadrada de borde a borde. La cuadrícula es invisible: CERO marcos rectangulares, CERO bordes o cantos de hoja de papel, CERO sombras, CERO líneas divisorias, CERO márgenes o separaciones entre celdas, CERO números, etiquetas o texto. No dibujes hojas de papel individuales ni tarjetas; los nueve dibujos flotan directamente sobre el mismo fondo blanco, repartidos en nueve celdas iguales sin nada entre ellas. Repite el sujeto de la foto con idéntico encuadre, tamaño y posición dentro de cada celda. Tema: ${category.name}. Muestra la progresión acumulativa a lápiz, de izquierda a derecha por filas, desde el esquema geométrico hasta el dibujo sombreado terminado: ${category.steps.join(" ")}`,
   };
 }
 type Input = ReturnType<typeof request>;
+async function detail(r: Response, key: string) {
+  let prev: unknown = "";
+  try {
+    prev = await r.text();
+    const j = JSON.parse(String(prev));
+    const e = j?.error ?? j?.detail ?? j?.message ?? j;
+    prev =
+      typeof e === "string"
+        ? e
+        : typeof e?.message === "string"
+          ? e.message
+          : JSON.stringify(e);
+  } catch {
+    /* Si no es JSON se usa el texto tal cual. */
+  }
+  let text = String(prev ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (key) text = text.split(key).join("[clave oculta]");
+  return text.length > 180 ? text.slice(0, 180) + "…" : text;
+}
 async function remote(
   { name, key, model }: Provider,
   { prompt, photo }: Input,
@@ -31,7 +68,7 @@ async function remote(
     body: BodyInit,
   ) {
     const r = await fetch(url, { headers, method: "POST", body, signal });
-    if (!r.ok) throw Error("Error del proveedor");
+    if (!r.ok) throw Error(`Error ${r.status}: ${await detail(r, key)}`);
     return r.json();
   }
   if (name === "Google Gemini") {
@@ -68,6 +105,7 @@ async function remote(
     form.append("prompt", prompt);
     form.append("image", await (await fetch(photo)).blob(), "foto.jpg");
     form.append("size", "1024x1024");
+    form.append("quality", "medium");
     const r = await post(
       "https://api.openai.com/v1/images/edits",
       { Authorization: "Bearer " + key },
@@ -75,10 +113,14 @@ async function remote(
     );
     return "data:image/png;base64," + r.data[0].b64_json;
   }
+  // Nano Banana (edición) recibe la foto en la lista image_urls; Kontext usa image_url.
+  const payload = model.includes("nano-banana")
+    ? { prompt, image_urls: [photo], aspect_ratio: "1:1" }
+    : { prompt, image_url: photo, aspect_ratio: "1:1" };
   const r = await post(
     "https://fal.run/" + model,
     { Authorization: "Key " + key, "Content-Type": "application/json" },
-    JSON.stringify({ prompt, image_url: photo, aspect_ratio: "1:1" }),
+    JSON.stringify(payload),
   );
   const image = await fetch(r.images[0].url, { signal });
   if (!image.ok) throw Error("Sin imagen");

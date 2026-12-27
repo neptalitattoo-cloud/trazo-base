@@ -15,7 +15,7 @@ import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/fraunces";
 import "./style.css";
 import { categories, art, type Category } from "./catalog";
-import { defaults, request, generate } from "./providers";
+import { restoreKeys, request, generate } from "./providers";
 import { charge, packs, simulated } from "./billing";
 import { all, save, type Drawing } from "./storage";
 import { Photo, Viewer, Modal } from "./components";
@@ -76,7 +76,7 @@ function App() {
       } catch {
         /* Se omiten datos dañados. */
       }
-      return defaults.map((p, i) => ({ ...p, key: keys?.[i] || "" }));
+      return restoreKeys(keys);
     });
   const p = providers[ai ? provider : 3];
   function change(delta: number) {
