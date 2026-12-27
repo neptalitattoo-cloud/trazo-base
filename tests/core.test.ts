@@ -62,3 +62,28 @@ describe('Monedero',()=>{
  expect(estimate(0,1,.2).margin).toBe(0)
  })
 })
+describe('Contratos HTTP con respuestas simuladas',()=>{
+ it.each(defaults.slice(0,3))('$name envía credenciales y recorta la lámina',async p=>{
+ const canvas=createCanvas(90,90)
+ const photo=canvas.toDataURL('image/jpeg')
+ const data=photo.split(',')[1]
+ const input=request(photo,categories[1])
+ const gemini=p.name==='Google Gemini',openai=p.name==='OpenAI Images'
+ const mock=vi.mocked(fetch)
+ if(openai)mock.mockResolvedValueOnce(new Response(canvas.toBuffer('image/jpeg') as unknown as BodyInit))
+ mock.mockResolvedValueOnce(Response.json(gemini?
+ {candidates:[{content:{parts:[{inlineData:{mimeType:'image/jpeg',data}}]}}]}:
+ openai?{data:[{b64_json:data}]}:{images:[{url:'https://ejemplo.invalid/lamina'}]}))
+ if(!gemini&&!openai){
+ const original=URL.createObjectURL
+ URL.createObjectURL=()=>photo
+ mock.mockResolvedValueOnce(new Response(new Blob()))
+ try{expect(await generate({...p,key:'prueba'},input)).toHaveLength(9)}finally{URL.createObjectURL=original}
+ }else expect(await generate({...p,key:'prueba'},input)).toHaveLength(9)
+ const [,options]=mock.mock.calls.find(([,o])=>o?.method==='POST')!
+ expect(new Headers(options?.headers).get(gemini?'x-goog-api-key':'Authorization')).toBe(gemini?'prueba':openai?'Bearer prueba':'Key prueba')
+ if(openai)expect((options?.body as FormData).get('prompt')).toBe(input.prompt)
+ else expect(String(options?.body)).toContain(input.prompt)
+ mock.mockReset()
+ })
+})

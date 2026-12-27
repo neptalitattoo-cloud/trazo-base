@@ -64,3 +64,12 @@ test('Compara dos proveedores simulados sin llamadas externas',async({page})=>{
  await expect(page.locator('tbody')).toContainText('gpt-image-2.6-flare')
  expect(external).toEqual([])
 })
+test('Recarga sin conexión y genera otro ejemplo',async({page,context})=>{
+ await page.evaluate(async()=>{await navigator.serviceWorker.ready})
+ await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+ await context.setOffline(true)
+ await page.reload()
+ await page.getByRole('button',{name:/Paisajes/}).click()
+ await page.getByText('Generar paso a paso').click()
+ await expect(page.getByText('Marca la altura del horizonte.')).toBeVisible()
+})
