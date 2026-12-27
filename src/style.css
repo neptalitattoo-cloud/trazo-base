@@ -473,10 +473,18 @@ input[type="number"] {
   gap: 10px;
   margin: 20px 0;
 }
+.results {
+  flex-wrap: wrap;
+}
 .results div {
-  flex: 1;
-  min-width: 45%;
+  flex: 1 1 22%;
+  min-width: 180px;
   text-align: center;
+}
+.provider .row input[type="number"] {
+  flex: none;
+  width: 88px;
+  min-width: 88px;
 }
 table {
   border-collapse: collapse;
