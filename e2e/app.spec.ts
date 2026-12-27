@@ -39,9 +39,11 @@ test("Recorrido local y recuperación de los nueve pasos", async ({
   await page.getByLabel("Anterior").click();
   await page.getByRole("slider").press("End");
   await expect(page.getByText("Paso 9 de 9")).toBeVisible();
-  await page.getByText("Comparar con foto").click();
+  await page.getByRole("button", { name: "Foto original" }).click();
   await page.getByLabel("Opacidad de la foto").press("ArrowRight");
   await expect(page.getByAltText("Foto original")).toHaveCSS("opacity", "0.51");
+  await page.getByRole("button", { name: "Foto original" }).click();
+  await expect(page.getByAltText("Foto original")).toHaveCount(0);
   await page.getByText("Vista vertical", { exact: false }).click();
   await expect(page.locator("figure")).toHaveCount(9);
   await page.reload();
@@ -106,5 +108,96 @@ test("Recarga sin conexión y genera otro ejemplo", async ({
   await page.reload();
   await page.getByRole("button", { name: /Paisajes/ }).click();
   await page.getByText("Generar paso a paso").click();
-  await expect(page.getByText("Marca la altura del horizonte.")).toBeVisible();
+  await expect(page.getByText("Marca la línea del horizonte con un trazo ligero.")).toBeVisible();
+});
+
+test("Barrido y Foto original comparan el paso con la foto", async ({
+  page,
+  isMobile,
+}) => {
+  await page.getByText("Rostro masculino").click();
+  await page.getByText("Generar paso a paso").click();
+  await expect(page.getByText("Paso 1 de 9")).toBeVisible();
+  await page.getByRole("slider", { name: "Paso" }).press("End");
+  const wipe = page.getByRole("button", { name: "Barrido" });
+  const original = page.getByRole("button", { name: "Foto original" });
+  await expect(page.getByAltText("Foto original")).toHaveCount(0);
+
+  // Barrido: cortina vertical arrastrable con ratón o dedo.
+  await wipe.click();
+  await expect(wipe).toHaveAttribute("aria-pressed", "true");
+  const curtain = page.getByRole("slider", { name: "Barrido de comparación" });
+  await expect(curtain).toHaveAttribute("aria-valuenow", "50");
+  const sheet = page.locator(".sheet");
+  const box = (await sheet.boundingBox())!;
+  const y = box.y + box.height / 2;
+  if (isMobile) {
+    const cdp = await page
+      .context()
+      .newCDPSession(page)
+      .catch(() => null);
+    if (cdp) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: box.x + box.width / 2, y }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: box.x + box.width * 0.75, y }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+    } else {
+      await page.mouse.move(box.x + box.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.75, y, { steps: 5 });
+      await page.mouse.up();
+    }
+  } else {
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.75, y, { steps: 5 });
+    await page.mouse.up();
+  }
+  const dragged = Number(await curtain.getAttribute("aria-valuenow"));
+  expect(dragged).toBeGreaterThanOrEqual(70);
+  expect(dragged).toBeLessThanOrEqual(80);
+  await expect(page.getByAltText("Foto original")).toHaveCSS(
+    "clip-path",
+    `inset(0px ${100 - dragged}% 0px 0px)`,
+  );
+  await curtain.focus();
+  await curtain.press("Home");
+  await expect(curtain).toHaveAttribute("aria-valuenow", "0");
+  await curtain.press("ArrowRight");
+  await expect(curtain).toHaveAttribute("aria-valuenow", "5");
+
+  // Foto original: un toque deja la foto superpuesta con su opacidad.
+  await original.click();
+  await expect(wipe).toHaveAttribute("aria-pressed", "false");
+  await expect(original).toHaveAttribute("aria-pressed", "true");
+  await expect(curtain).toHaveCount(0);
+  await expect(page.getByLabel("Opacidad de la foto")).toBeVisible();
+  await expect(page.getByAltText("Foto original")).toHaveCSS("opacity", "0.5");
+  await original.click();
+  await expect(page.getByAltText("Foto original")).toHaveCount(0);
+
+  // Mantener pulsado muestra la foto completa solo mientras se presiona.
+  const b = (await original.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await expect(page.getByAltText("Foto original")).toHaveCSS("opacity", "1");
+  await page.waitForTimeout(550);
+  await page.mouse.up();
+  await expect(page.getByAltText("Foto original")).toHaveCount(0);
+  await expect(original).toHaveAttribute("aria-pressed", "false");
+
+  // Sin desbordes horizontales en móvil ni iPad.
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
 });

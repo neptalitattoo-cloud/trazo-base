@@ -154,7 +154,9 @@ describe("Contratos HTTP con respuestas simuladas", () => {
         expect(form.get("prompt")).toBe(input.prompt);
         expect(form.get("quality")).toBe("medium");
       } else {
-        expect(String(options?.body)).toContain(input.prompt);
+        expect(String(options?.body)).toContain(
+          JSON.stringify(input.prompt).slice(1, -1),
+        );
         if (!gemini) {
           const body = JSON.parse(String(options?.body));
           expect(body.image_urls).toEqual([photo]);
@@ -190,9 +192,28 @@ describe("Orden de proveedores y errores reales", () => {
   });
   it("pide una cuadrícula sin marcos sobre fondo blanco continuo", () => {
     const { prompt } = request("", categories[0]);
-    for (const t of ["#FFFFFF", "CERO marcos", "CERO líneas divisorias"])
+    for (const t of ["#FFFFFF", "CERO marcos", "líneas divisorias"])
       expect(prompt).toContain(t);
   });
+  it.each(categories)(
+    "pide un boceto humano y alcanzable con los nueve pasos de $name",
+    (c) => {
+      const { prompt } = request("", c);
+      for (const t of [
+        "boceto hecho a mano por un estudiante de dibujo",
+        "rayado visible",
+        "El último dibujo sigue siendo un boceto",
+        "sin difuminado aerografiado ni acabado fotográfico",
+        "idéntico encuadre, tamaño y posición",
+        "Tema: " + c.name,
+        "Pasos: " + c.steps.join(" "),
+      ])
+        expect(prompt).toContain(t);
+      expect(prompt).not.toContain("dibujo sombreado terminado");
+      expect(c.steps).toHaveLength(9);
+      expect(c.steps.every((s) => s.endsWith("."))).toBe(true);
+    },
+  );
   it("envía image_url a Kontext y muestra el detalle del error sin la clave", async () => {
     const fal = {
       ...defaults[0],

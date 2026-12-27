@@ -32,7 +32,11 @@ export function request(photo: string, category: Category) {
   return {
     photo,
     category,
-    prompt: `Dibuja una cuadrícula de 3 × 3 con nueve dibujos a lápiz sobre UN SOLO fondo blanco puro continuo (#FFFFFF) que ocupe toda la lámina cuadrada de borde a borde. La cuadrícula es invisible: CERO marcos rectangulares, CERO bordes o cantos de hoja de papel, CERO sombras, CERO líneas divisorias, CERO márgenes o separaciones entre celdas, CERO números, etiquetas o texto. No dibujes hojas de papel individuales ni tarjetas; los nueve dibujos flotan directamente sobre el mismo fondo blanco, repartidos en nueve celdas iguales sin nada entre ellas. Repite el sujeto de la foto con idéntico encuadre, tamaño y posición dentro de cada celda. Tema: ${category.name}. Muestra la progresión acumulativa a lápiz, de izquierda a derecha por filas, desde el esquema geométrico hasta el dibujo sombreado terminado: ${category.steps.join(" ")}`,
+    prompt: `Convierte la foto en una lámina cuadrada con nueve dibujos a lápiz en una cuadrícula invisible de 3 × 3, sobre UN SOLO fondo blanco puro continuo (#FFFFFF) de borde a borde. CERO marcos, bordes, cantos de papel, sombras proyectadas, líneas divisorias, márgenes, números, etiquetas o texto. Nueve celdas iguales; los dibujos flotan sobre el mismo blanco y sus trazos se desvanecen antes de tocar la celda vecina. Tema: ${category.name}. Repite el sujeto con idéntico encuadre, tamaño y posición en las nueve celdas, fiel a la foto en identidad, pose y proporciones. Si no es un paisaje, omite el fondo de la foto.
+
+Estilo en las nueve celdas: boceto hecho a mano por un estudiante de dibujo, con grafito HB y 2B. Línea suelta de grosor variable, trazos de búsqueda superpuestos, pequeñas imperfecciones de pulso y rayado visible que sigue la forma. El blanco queda limpio, sin grano ni tono gris.
+
+Progresión acumulativa, de izquierda a derecha por filas; cada celda conserva los trazos de la anterior y añade solo un paso. Fila superior: construcción geométrica muy ligera. Fila central: rasgos y contornos a línea, sin sombra. Fila inferior: rayado gradual en pocos grises. El último dibujo sigue siendo un boceto: construcción tenue visible, zonas sin terminar, detalles y texturas sugeridos con pocos trazos, sin difuminado aerografiado ni acabado fotográfico. Pasos: ${category.steps.join(" ")}`,
   };
 }
 type Input = ReturnType<typeof request>;

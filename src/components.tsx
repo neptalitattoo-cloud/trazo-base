@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import {
   Camera,
   Upload,
@@ -6,8 +12,9 @@ import {
   ChevronLeft,
   ChevronRight,
   GalleryVerticalEnd,
-  Blend,
   Check,
+  Columns2,
+  ImageIcon,
 } from "lucide-react";
 import { art, type Category, categories } from "./catalog";
 import { normalize } from "./engine";
@@ -151,27 +158,170 @@ export function Slider({
     </div>
   );
 }
+type CompareMode = "none" | "wipe" | "overlay";
+function Sheet({
+  frame,
+  photo,
+  step,
+  mode,
+  opacity,
+  peek,
+  pos,
+  setPos,
+}: {
+  frame: string;
+  photo: string;
+  step: number;
+  mode: CompareMode;
+  opacity: number;
+  peek: boolean;
+  pos: number;
+  setPos: (n: number) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const drag = useRef(false);
+  function move(e: ReactPointerEvent<HTMLDivElement>) {
+    const box = ref.current!.getBoundingClientRect();
+    setPos(
+      Math.round(
+        Math.min(100, Math.max(0, ((e.clientX - box.left) / box.width) * 100)),
+      ),
+    );
+  }
+  const wipe = mode === "wipe" && !peek;
+  return (
+    <div
+      ref={ref}
+      className={"sheet" + (wipe ? " wiping" : "")}
+      onPointerDown={(e) => {
+        if (!wipe) return;
+        drag.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        move(e);
+      }}
+      onPointerMove={(e) => {
+        if (wipe && drag.current) move(e);
+      }}
+      onPointerUp={() => (drag.current = false)}
+      onPointerCancel={() => (drag.current = false)}
+    >
+      <img src={frame} alt={"Dibujo del paso " + step} />
+      {wipe && (
+        <>
+          <img
+            className="overlay"
+            style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}
+            src={photo}
+            alt="Foto original"
+          />
+          <div
+            className="wipe"
+            style={{ left: pos + "%" }}
+            role="slider"
+            tabIndex={0}
+            aria-label="Barrido de comparación"
+            aria-orientation="horizontal"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pos}
+            aria-valuetext={pos + " % foto original"}
+            onKeyDown={(e) => {
+              const d =
+                e.key === "ArrowLeft" || e.key === "ArrowDown"
+                  ? -5
+                  : e.key === "ArrowRight" || e.key === "ArrowUp"
+                    ? 5
+                    : 0;
+              if (d) {
+                e.preventDefault();
+                setPos(Math.min(100, Math.max(0, pos + d)));
+              } else if (e.key === "Home") setPos(0);
+              else if (e.key === "End") setPos(100);
+            }}
+          >
+            <span aria-hidden="true">
+              <ChevronLeft />
+              <ChevronRight />
+            </span>
+          </div>
+          <span className="tag left" aria-hidden="true">
+            Foto
+          </span>
+          <span className="tag right" aria-hidden="true">
+            Dibujo
+          </span>
+        </>
+      )}
+      {(peek || mode === "overlay") && (
+        <img
+          className="overlay"
+          style={{ opacity: peek ? 1 : opacity / 100 }}
+          src={photo}
+          alt="Foto original"
+        />
+      )}
+    </div>
+  );
+}
 export function Viewer({ drawing: d }: { drawing: Drawing }) {
   const [step, set] = useState(1),
     [scroll, toggle] = useState(false),
-    [compare, show] = useState(false),
-    [opacity, adjust] = useState(50);
+    [mode, setMode] = useState<CompareMode>("none"),
+    [opacity, adjust] = useState(50),
+    [peek, setPeek] = useState(false),
+    [pos, setPos] = useState(50);
+  const held = useRef(false),
+    pressedAt = useRef(0);
   const cat = categories.find((c) => c.id === d.cat)!;
+  const choose = (m: CompareMode) => setMode(mode === m ? "none" : m);
   return (
     <div className="viewer">
       <h1>{cat.name}</h1>
       <p>{d.source}</p>
-      <div className="actions">
+      <div className="actions compare">
         <button aria-pressed={scroll} onClick={() => toggle(!scroll)}>
           <GalleryVerticalEnd />
-          Vista vertical (Scroll)
+          Vista vertical
         </button>
-        <button aria-pressed={compare} onClick={() => show(!compare)}>
-          <Blend />
-          Comparar con foto
+        <button aria-pressed={mode === "wipe"} onClick={() => choose("wipe")}>
+          <Columns2 />
+          Barrido
+        </button>
+        <button
+          aria-pressed={mode === "overlay" || peek}
+          className="hold"
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            held.current = true;
+            pressedAt.current = e.timeStamp;
+            setPeek(true);
+          }}
+          onPointerUp={(e) => {
+            if (!held.current) return;
+            held.current = false;
+            setPeek(false);
+            // Pulsación corta: activa o desactiva la foto superpuesta.
+            // Mantener pulsado: solo muestra la foto mientras se presiona.
+            if (e.timeStamp - pressedAt.current < 400) choose("overlay");
+          }}
+          onPointerCancel={() => {
+            held.current = false;
+            setPeek(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === " " || e.key === "Enter") {
+              e.preventDefault();
+              if (!e.repeat) choose("overlay");
+            }
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <ImageIcon />
+          Foto original
         </button>
       </div>
-      {compare && (
+      {mode === "overlay" && !peek && (
         <label className="row">
           Opacidad de la foto
           <input
@@ -184,6 +334,11 @@ export function Viewer({ drawing: d }: { drawing: Drawing }) {
           {opacity}%
         </label>
       )}
+      {mode === "wipe" && !peek && (
+        <p className="hint">
+          Arrastra la línea sobre el dibujo para comparar con la foto original.
+        </p>
+      )}
       {!scroll && <Slider step={step} set={set} />}
       {d.frames.map(
         (f, i) =>
@@ -193,17 +348,16 @@ export function Viewer({ drawing: d }: { drawing: Drawing }) {
                 {scroll && <strong>Paso {i + 1} de 9 · </strong>}
                 {cat.steps[i]}
               </figcaption>
-              <div className="sheet">
-                <img src={f} alt={"Dibujo del paso " + (i + 1)} />
-                {compare && (
-                  <img
-                    className="overlay"
-                    style={{ opacity: opacity / 100 }}
-                    src={d.photo}
-                    alt="Foto original"
-                  />
-                )}
-              </div>
+              <Sheet
+                frame={f}
+                photo={d.photo}
+                step={i + 1}
+                mode={mode}
+                opacity={opacity}
+                peek={peek}
+                pos={pos}
+                setPos={setPos}
+              />
             </figure>
           ),
       )}
