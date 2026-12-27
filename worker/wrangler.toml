@@ -1,0 +1,11 @@
+# Proxy de IA de Trazo Base. Las claves NUNCA van aquí:
+# guárdalas con `npx wrangler secret put NOMBRE` (ver README.md).
+
+name = "trazo-base-proxy"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Orígenes permitidos además de la lista fija del código (opcional, separados por comas).
+# [vars]
+# ALLOWED_ORIGINS = "https://otro-origen.example"

@@ -6,11 +6,20 @@ import {
   generate,
   request,
   storeKeys,
+  readProxy,
+  usesProxy,
+  type Outcome,
   type Provider,
 } from "./providers";
 import { normalize } from "./engine";
 import { estimate } from "./billing";
-type Result = { p: Provider; ms: number; frames: string[]; error?: string };
+type Result = {
+  p: Provider;
+  ms: number;
+  frames: string[];
+  error?: string;
+  source?: string;
+};
 export const storageKey = "trazo-base.claves";
 export function Lab({
   providers,
@@ -35,7 +44,8 @@ export function Lab({
         providers.find((p) => p.name === "Google Gemini")?.model ?? "",
       ),
     ),
-    [error, msg] = useState("");
+    [error, msg] = useState(""),
+    [proxy] = useState(readProxy);
   function persist(ps: Provider[], save = remember) {
     update(ps);
     keep(save);
@@ -59,7 +69,14 @@ export function Lab({
             .map(async (p) => {
               const t = performance.now();
               let error = "";
-              const frames = await generate(p, input).catch((e: unknown) => {
+              const outcome: Outcome = {};
+              const frames = await generate(
+                p,
+                input,
+                false,
+                proxy,
+                outcome,
+              ).catch((e: unknown) => {
                 error = e instanceof Error ? e.message : String(e);
                 return [];
               });
@@ -67,6 +84,7 @@ export function Lab({
                 p: { ...p, key: p.key ? "real" : "" },
                 frames,
                 error,
+                source: outcome.source,
                 ms: Math.round(performance.now() - t),
               };
             }),
@@ -80,6 +98,9 @@ export function Lab({
   }
   return (
     <Modal title="Comparar modelos (Lab API)" close={close} wide>
+      {proxy.url && (
+        <p>Servidor de IA activo: {proxy.url}. Se usa cuando no hay clave.</p>
+      )}
       <p>
         Sin clave se simula la IA con el motor local. Con clave se envía la foto
         al proveedor y puede haber cargos reales de API. El laboratorio no gasta
@@ -120,7 +141,13 @@ export function Lab({
                       )
                     }
                   />
-                  {p.name} {i < 3 && (p.key ? "· API real" : "· Demo")}
+                  {p.name}{" "}
+                  {i < 3 &&
+                    (p.key
+                      ? "· API real"
+                      : usesProxy(p, proxy)
+                        ? "· Servidor"
+                        : "· Demo")}
                 </label>
                 {p.name === "Google Gemini" && (
                   <>
@@ -242,9 +269,12 @@ export function Lab({
         <>
           <Slider step={step} set={move} />
           <div className="results">
-            {results.map(({ p, frames, error }) => (
+            {results.map(({ p, frames, error, source }) => (
               <div key={p.name}>
-                <strong>{p.name}</strong>
+                <strong>
+                  {p.name}
+                  {source?.startsWith("IA ·") ? " · " + source : ""}
+                </strong>
                 {frames.length ? (
                   <img alt={p.name + " paso " + step} src={frames[step - 1]} />
                 ) : (
@@ -278,14 +308,18 @@ export function Lab({
                 </tr>
               </thead>
               <tbody>
-                {results.map(({ p, ms }) => {
+                {results.map(({ p, ms, source }) => {
                   const usd = providers.find((a) => a.name === p.name)!.usd;
                   const { eur, suggested, margin } = estimate(usd, rate, coin);
                   return (
                     <tr key={p.name}>
                       <td>
                         {p.name}
-                        {!p.key && p.name !== "Local" ? " (demo)" : ""}
+                        {!p.key && p.name !== "Local"
+                          ? source?.startsWith("IA ·")
+                            ? " (servidor)"
+                            : " (demo)"
+                          : ""}
                       </td>
                       <td>{p.model}</td>
                       <td>{ms}</td>

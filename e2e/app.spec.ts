@@ -201,3 +201,83 @@ test("Barrido y Foto original comparan el paso con la foto", async ({
     ),
   ).toBe(true);
 });
+
+// HTTP local: el WebKit de pruebas de este equipo no tiene TLS, y el proxy admite http en localhost.
+const proxyUrl = "http://127.0.0.1:8787";
+async function saveProxy(page: import("@playwright/test").Page, code = "") {
+  await page.getByLabel("Ajustes").click();
+  await page.getByLabel("URL del servidor de IA").fill(proxyUrl + "/");
+  if (code) await page.getByLabel("Código de acceso beta").fill(code);
+  await page.getByRole("button", { name: "Guardar servidor" }).click();
+  await expect(page.getByRole("status")).toContainText("Servidor guardado");
+  await page.getByLabel("Cerrar").click();
+}
+async function buyAndGenerate(page: import("@playwright/test").Page) {
+  const create = page.getByText("Generar paso a paso");
+  await create.click();
+  await page.getByText("8 monedas", { exact: false }).first().click();
+  await create.click();
+}
+test("El proxy genera la lámina con IA y muestra su insignia", async ({
+  page,
+}) => {
+  const calls: { url: string; access: string | undefined; body: { photo: string; prompt: string; provider: string } }[] = [];
+  page.on("request", (req) => {
+    if (req.url() === proxyUrl + "/api/generate" && req.method() === "POST")
+      calls.push({
+        url: req.url(),
+        access: req.headers()["x-trazo-access"],
+        body: req.postDataJSON(),
+      });
+  });
+  await saveProxy(page, "codigo-beta");
+  await page.reload();
+  await page.getByRole("button", { name: /Rostro masculino/ }).click();
+  await page.getByText("IA paso a paso").click();
+  await expect(
+    page.getByText("Servidor de IA · IA · Nano Banana 3"),
+  ).toBeVisible();
+  await buyAndGenerate(page);
+  await expect(page.getByText("Paso 1 de 9")).toBeVisible();
+  await expect(page.locator(".viewer > p")).toHaveText("IA · Nano Banana 3");
+  expect(calls).toHaveLength(1);
+  expect(calls[0].access).toBe("codigo-beta");
+  expect(calls[0].body.provider).toBe("fal");
+  expect(calls[0].body.photo.startsWith("data:image/jpeg")).toBe(true);
+  expect(calls[0].body.prompt).toContain(
+    "boceto hecho a mano por un estudiante de dibujo",
+  );
+  // Vista local sigue disponible aunque haya servidor.
+  await page.getByText("Cambiar foto").click();
+  await page.getByText("Vista local").click();
+  await page.getByText("Generar paso a paso").click();
+  await expect(page.locator(".viewer > p")).toHaveText("Vista local");
+  expect(calls).toHaveLength(1);
+});
+test("Sin proxy la IA sigue en demo local y un error del proxy se explica", async ({
+  page,
+}) => {
+  const external: string[] = [];
+  page.on("request", (req) => {
+    if (req.url().startsWith(proxyUrl)) external.push(req.url());
+  });
+  await page.getByRole("button", { name: /Manos/ }).click();
+  await page.getByText("IA paso a paso").click();
+  await expect(page.getByText("Demo sin clave · Simulación local")).toBeVisible();
+  await page.getByLabel("Ajustes").click();
+  await page.getByLabel("URL del servidor de IA").fill("http://inseguro.example");
+  await page.getByRole("button", { name: "Guardar servidor" }).click();
+  await expect(page.getByRole("status")).toContainText("https://");
+  await page.getByLabel("Cerrar").click();
+  await buyAndGenerate(page);
+  await expect(page.locator(".viewer > p")).toHaveText("fal.ai · Demo");
+  expect(external).toEqual([]);
+  await page.getByText("Cambiar foto").click();
+  await saveProxy(page, "codigo-incorrecto");
+  await page.getByText("Generar paso a paso").click();
+  await expect(page.getByRole("alert")).toContainText("Se devolvió 1 moneda");
+  await expect(page.getByRole("alert")).toContainText(
+    "Error 401: El código de acceso beta no es correcto",
+  );
+  expect(external).toContain(proxyUrl + "/api/generate");
+});

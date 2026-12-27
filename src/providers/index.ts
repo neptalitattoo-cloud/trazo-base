@@ -130,11 +130,128 @@ async function remote(
   if (!image.ok) throw Error("Sin imagen");
   return URL.createObjectURL(await image.blob());
 }
-export async function generate(provider: Provider, input: Input, fail = false) {
+// --- Proxy de IA (Cloudflare Worker) -------------------------------------
+// La URL del proxy y el código beta no son claves de API: pueden guardarse en
+// el dispositivo. Las claves de fal.ai y OpenAI viven solo en el Worker.
+export const proxyUrlKey = "trazo-base.proxy";
+export const proxyAccessKey = "trazo-base.acceso";
+export type Proxy = { url: string; access: string };
+export type Via = "fal" | "openai" | "direct" | "local";
+export type Outcome = { via?: Via; source?: string };
+
+/** Acepta solo https (o http en localhost) y quita la barra final. */
+export function cleanProxyUrl(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  try {
+    const u = new URL(value.trim());
+    const localHost = ["localhost", "127.0.0.1"].includes(u.hostname);
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && localHost))
+      return "";
+    if (u.username || u.password || u.search || u.hash) return "";
+    return (u.origin + u.pathname).replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+const stored = (key: string) => {
+  try {
+    return localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+};
+/** La URL guardada en Ajustes tiene prioridad sobre VITE_PROXY_URL. */
+export function readProxy(): Proxy {
+  return {
+    url:
+      cleanProxyUrl(stored(proxyUrlKey)) ||
+      cleanProxyUrl(import.meta.env.VITE_PROXY_URL ?? ""),
+    access: stored(proxyAccessKey).trim(),
+  };
+}
+export function saveProxy({ url, access }: Proxy) {
+  try {
+    const clean = cleanProxyUrl(url);
+    if (clean) localStorage.setItem(proxyUrlKey, clean);
+    else localStorage.removeItem(proxyUrlKey);
+    if (access.trim()) localStorage.setItem(proxyAccessKey, access.trim());
+    else localStorage.removeItem(proxyAccessKey);
+  } catch {
+    /* Sin almacenamiento se usa solo durante la sesión. */
+  }
+}
+/** Proveedor del proxy para cada proveedor de la app (Gemini directo no pasa por él). */
+export const proxyProvider = (name: string) =>
+  name === "fal.ai" ? "fal" : name === "OpenAI Images" ? "openai" : undefined;
+export const usesProxy = (p: Provider, proxy?: Proxy) =>
+  Boolean(proxy?.url && !p.key && proxyProvider(p.name));
+export const proxyLabel = (via?: string) =>
+  via === "openai" ? "IA · OpenAI" : "IA · Nano Banana 3";
+
+async function viaProxy(
+  proxy: Proxy,
+  provider: "fal" | "openai",
+  { photo, prompt }: Input,
+) {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (proxy.access) headers["X-Trazo-Access"] = proxy.access;
+  let r: Response;
+  try {
+    r = await fetch(proxy.url + "/api/generate", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ photo, prompt, provider }),
+      signal: AbortSignal.timeout(150000),
+    });
+  } catch {
+    throw Error("No se pudo conectar con el servidor de IA.");
+  }
+  if (!r.ok) throw Error(`Error ${r.status}: ${await detail(r, proxy.access)}`);
+  const data = (await r.json()) as {
+    image?: unknown;
+    imageUrl?: unknown;
+    provider?: unknown;
+  };
+  const src =
+    typeof data.image === "string" && data.image.startsWith("data:image/")
+      ? data.image
+      : typeof data.imageUrl === "string" && /^https:\/\//.test(data.imageUrl)
+        ? data.imageUrl
+        : "";
+  if (!src) throw Error("El servidor de IA no devolvió ninguna imagen.");
+  return {
+    src,
+    via: (data.provider === "openai" ? "openai" : "fal") as Via,
+  };
+}
+
+export async function generate(
+  provider: Provider,
+  input: Input,
+  fail = false,
+  proxy?: Proxy,
+  outcome?: Outcome,
+) {
+  const note = (via: Via, source: string) => {
+    if (outcome) Object.assign(outcome, { via, source });
+  };
+  if (provider.name !== "Local" && usesProxy(provider, proxy)) {
+    const { src, via } = await viaProxy(proxy!, proxyProvider(provider.name)!, input);
+    note(via, proxyLabel(via));
+    try {
+      return splitSheet(await decode(src));
+    } finally {
+      if (src.startsWith("blob:")) URL.revokeObjectURL(src);
+    }
+  }
   if (!provider.key || provider.name === "Local") {
     if (fail && provider.name !== "Local") throw Error("Fallo de prueba");
+    note("local", provider.name === "Local" ? "Vista local" : provider.name + " · Demo");
     return local(input.photo, input.category);
   }
+  note("direct", provider.name);
   const src = await remote(provider, input);
   try {
     return splitSheet(await decode(src));

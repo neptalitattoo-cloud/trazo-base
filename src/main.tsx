@@ -15,7 +15,19 @@ import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/fraunces";
 import "./style.css";
 import { categories, art, type Category } from "./catalog";
-import { restoreKeys, request, generate } from "./providers";
+import {
+  restoreKeys,
+  request,
+  generate,
+  readProxy,
+  saveProxy,
+  cleanProxyUrl,
+  usesProxy,
+  proxyProvider,
+  proxyLabel,
+  type Outcome,
+  type Proxy,
+} from "./providers";
 import { charge, packs, simulated } from "./billing";
 import { all, save, type Drawing } from "./storage";
 import { Photo, Viewer, Modal } from "./components";
@@ -54,6 +66,84 @@ function Card({ cat, open }: { cat: Category; open: () => void }) {
     </button>
   );
 }
+function ProxySettings({
+  proxy,
+  update,
+}: {
+  proxy: Proxy;
+  update: (p: Proxy) => void;
+}) {
+  const [url, setUrl] = useState(proxy.url),
+    [access, setAccess] = useState(proxy.access),
+    [note, setNote] = useState("");
+  return (
+    <fieldset className="proxy">
+      <h3>Servidor de IA (proxy)</h3>
+      <p>
+        Con la URL del servidor, «IA paso a paso» genera con Nano Banana 3 sin
+        escribir claves en este dispositivo. Una clave escrita en el laboratorio
+        tiene prioridad.
+      </p>
+      <label>
+        URL del servidor
+        <input
+          aria-label="URL del servidor de IA"
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          placeholder="https://trazo-base-proxy.example.workers.dev"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+        />
+      </label>
+      <label>
+        Código de acceso beta (opcional)
+        <input
+          aria-label="Código de acceso beta"
+          type="password"
+          autoComplete="off"
+          value={access}
+          onChange={(e) => setAccess(e.target.value)}
+        />
+      </label>
+      <div className="row">
+        <button
+          onClick={() => {
+            const clean = cleanProxyUrl(url);
+            if (url.trim() && !clean) {
+              setNote("La URL debe empezar por https:// (o http://localhost).");
+              return;
+            }
+            const next = { url: clean, access: access.trim() };
+            saveProxy(next);
+            update(readProxy());
+            setUrl(clean);
+            setNote(clean ? "Servidor guardado." : "Sin servidor: se usa la demo local.");
+          }}
+        >
+          Guardar servidor
+        </button>
+        <button
+          onClick={() => {
+            saveProxy({ url: "", access: "" });
+            setUrl("");
+            setAccess("");
+            update(readProxy());
+            setNote("Servidor borrado.");
+          }}
+        >
+          Borrar servidor
+        </button>
+      </div>
+      <p role="status">
+        {note ||
+          (proxy.url
+            ? "Servidor activo: " + proxy.url
+            : "Sin servidor configurado.")}
+      </p>
+    </fieldset>
+  );
+}
 function App() {
   const [screen, page] = useState("home"),
     [modal, open] = useState(""),
@@ -77,8 +167,10 @@ function App() {
         /* Se omiten datos dañados. */
       }
       return restoreKeys(keys);
-    });
+    }),
+    [proxy, setProxy] = useState<Proxy>(readProxy);
   const p = providers[ai ? provider : 3];
+  const proxied = ai && usesProxy(p, proxy);
   function change(delta: number) {
     const value = Number(localStorage.getItem("trazo.saldo") || 0) + delta;
     localStorage.setItem("trazo.saldo", String(value));
@@ -105,13 +197,18 @@ function App() {
     msg("");
     async function process() {
       const photo = await normalize(src),
-        frames = await generate(p, request(photo, cat), fail);
+        outcome: Outcome = {},
+        frames = await generate(p, request(photo, cat), fail, proxy, outcome);
       const d = {
         id: Date.now(),
         photo,
         frames,
         cat: cat.id,
-        source: ai ? p.name + (p.key ? "" : " · Demo") : "Vista local",
+        source: !ai
+          ? "Vista local"
+          : outcome.via === "fal" || outcome.via === "openai"
+            ? proxyLabel(outcome.via)
+            : p.name + (p.key ? "" : " · Demo"),
       };
       await save(d);
       view(d);
@@ -120,10 +217,14 @@ function App() {
     try {
       if (ai) await charge(coins, change, process);
       else await process();
-    } catch {
+    } catch (e) {
+      const why =
+        proxied && e instanceof Error && /^Error \d|^No se pudo conectar|^El servidor/.test(e.message)
+          ? " " + e.message
+          : "";
       msg(
         ai
-          ? "No se pudo completar el dibujo. Se devolvió 1 moneda."
+          ? "No se pudo completar el dibujo. Se devolvió 1 moneda." + why
           : "No se pudo generar o guardar el dibujo. Comprueba el espacio disponible.",
       );
     } finally {
@@ -257,7 +358,11 @@ function App() {
                         <p>
                           {p.key
                             ? "API real · Se enviará tu foto y pueden aplicarse cargos."
-                            : "Demo sin clave · Simulación local"}
+                            : proxied
+                              ? "Servidor de IA · " +
+                                proxyLabel(proxyProvider(p.name)) +
+                                " · Se enviará tu foto al servidor."
+                              : "Demo sin clave · Simulación local"}
                         </p>
                       </>
                     )}
@@ -314,6 +419,7 @@ function App() {
             />
             Simular fallo de IA en demo
           </label>
+          <ProxySettings proxy={proxy} update={setProxy} />
         </Modal>
       )}
       {modal === "lab" && (

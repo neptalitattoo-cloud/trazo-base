@@ -5,10 +5,16 @@ const baseURL =
 export default defineConfig({
   testDir: "e2e",
   use: { baseURL, trace: "retain-on-failure" },
-  webServer: {
-    command: "npm run preview -- --port 4281 --host 127.0.0.1",
-    url: baseURL,
-  },
+  webServer: [
+    {
+      command: "npm run preview -- --port 4281 --host 127.0.0.1",
+      url: baseURL,
+    },
+    {
+      command: "node e2e/proxy-simulado.mjs",
+      url: "http://127.0.0.1:8787/health",
+    },
+  ],
   projects: [
     {
       name: "escritorio",
