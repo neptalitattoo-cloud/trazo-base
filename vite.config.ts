@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import {readdirSync,writeFileSync} from 'node:fs'
 export default defineConfig(({mode})=>({
 base:loadEnv(mode,process.cwd()).VITE_BASE || '/trazo-base/',
-plugins:[react(),{name:'sin-conexion',apply:'build',closeBundle(){
+plugins:[react(),{name:'sin-conexion',apply:'build',writeBundle(){
 const files=readdirSync('dist',{recursive:true,withFileTypes:true}).filter(f=>f.isFile()&&f.name!=='sw.js').map(f=>'./'+f.parentPath.replace(/^dist\/?/,'')+'/'+f.name).map(p=>p.replace('.//','./'))
 writeFileSync('dist/sw.js',`
 const prefix='trazo-'+self.registration.scope+'-',cache=prefix+'${Date.now()}'
