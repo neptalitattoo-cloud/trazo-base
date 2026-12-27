@@ -1,0 +1,64 @@
+import {describe,it,expect,vi,beforeAll,afterAll} from 'vitest'
+import {createCanvas,Image,loadImage} from '@napi-rs/canvas'
+import {charge,estimate,simulated,packs} from '../src/billing'
+import {categories} from '../src/catalog'
+import {pencil,splitSheet} from '../src/engine'
+import {generate,defaults,request} from '../src/providers'
+beforeAll(()=>{
+ vi.stubGlobal('document',{createElement:()=>createCanvas(1,1)})
+ vi.stubGlobal('Image',Image)
+ vi.stubGlobal('fetch',vi.fn(()=>{throw Error('Acceso externo prohibido')}))
+})
+afterAll(()=>vi.unstubAllGlobals())
+describe('Motor de lápiz',()=>{
+ it('detecta el borde y conserva la luminosidad',()=>{
+ const pixels=new Uint8ClampedArray(100*4).fill(255)
+ pixels.fill(0,200)
+ const {edge,gray}=pencil(pixels,10)
+ expect(edge[55]).toBeGreaterThan(0)
+ expect(gray[55]).toBe(255)
+ expect(edge[33]).toBe(0)
+ })
+ it('recorta nueve celdas ordenadas de izquierda a derecha por filas',async()=>{
+ const sheet=createCanvas(90,90),c=sheet.getContext('2d')
+ for(let i=0;i<9;i++){c.fillStyle='rgb('+i*25+',0,0)';c.fillRect(i%3*30,Math.floor(i/3)*30,30,30)}
+ const cells=splitSheet(sheet as unknown as HTMLCanvasElement)
+ expect(cells).toHaveLength(9)
+ for(const [i,s] of cells.entries()){
+ const img=await loadImage(s)
+ expect(img.width).toBe(30);c.drawImage(img,0,0)
+ expect(Math.abs(c.getImageData(15,15,1,1).data[0]-i*25)).toBeLessThan(4)
+ }
+ })
+ it.each(categories)('ofrece nueve instrucciones para $name',c=>{expect(new Set(c.steps).size).toBe(9)})
+})
+describe('Adaptadores sin clave',()=>{
+ it.each(defaults)('$name genera nueve vistas sin red',async p=>{
+ const c=createCanvas(100,100),ctx=c.getContext('2d')
+ ctx.fillStyle='white';ctx.fillRect(0,0,100,100);ctx.fillStyle='black';ctx.fillRect(0,0,45,75)
+ const frames=await generate(p,request(c.toDataURL(),categories[defaults.indexOf(p)]))
+ expect(new Set(frames).size).toBe(9);expect(fetch).not.toHaveBeenCalled()
+ })
+})
+describe('Monedero',()=>{
+ it('carga el paquete y descuenta una moneda',async()=>{
+ let value=await simulated.purchase(packs[0])
+ await charge(value,n=>value+=n,async()=>true)
+ expect(value).toBe(7)
+ })
+ it('devuelve una moneda al fallar',async()=>{
+ const changes:number[]=[]
+ await expect(charge(1,n=>changes.push(n),()=>generate(defaults[0],request('',categories[0]),true))).rejects.toThrow()
+ expect(changes).toEqual([-1,1])
+ })
+ it('bloquea la generación sin saldo',async()=>{
+ const run=vi.fn()
+ await expect(charge(0,vi.fn(),run)).rejects.toThrow('Saldo insuficiente')
+ expect(run).not.toHaveBeenCalled()
+ })
+ it('calcula el margen después de la comisión del 15 %',()=>{
+ const cost=estimate(.3,.9,.2)
+ expect(cost.eur).toBeCloseTo(.27);expect(cost.suggested).toBe(2);expect(cost.margin).toBeCloseTo(.07)
+ expect(estimate(0,1,.2).margin).toBe(0)
+ })
+})
