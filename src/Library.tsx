@@ -9,7 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { art, categories, categoryFor, type Category } from "./catalog";
-import { practiceFrames, previewAt } from "./practice";
+import { previewAt, usePracticeSheets } from "./practice";
 import { Modal } from "./components";
 import { all, removeDrawing, type Drawing } from "./storage";
 
@@ -31,52 +31,42 @@ function usePreviewMotion() {
 
 function Preview({
   cat,
+  frames,
   index,
   active,
 }: {
   cat: Category;
+  frames: string[] | null | undefined;
   index: number;
   active: boolean;
 }) {
-  const [preview, setPreview] = useState<{ step: number; src: string }>();
+  const [step, setStep] = useState(9);
 
   useEffect(() => {
-    if (!active) return;
-    let mounted = true;
+    if (!active || !frames) return;
     let timer: number;
-    practiceFrames(cat).then(
-      (frames) => {
-        if (!mounted) return;
-        function tick() {
-          // Reparte los ejemplos por la secuencia para mostrar varias fases a la vez.
-          const { step, delay } = previewAt(
-            performance.now() + 7200 + index * 1590,
-          );
-          setPreview({ step, src: frames[step - 1] });
-          timer = window.setTimeout(tick, delay + 1);
-        }
-        tick();
-      },
-      () => {
-        /* Si la plantilla no se pudo preparar, se mantiene la ilustración. */
-      },
-    );
-    return () => {
-      mounted = false;
-      clearTimeout(timer);
-    };
-  }, [cat, index, active]);
+    function tick() {
+      // Reparte los ejemplos por la secuencia para mostrar varias fases a la vez.
+      const { step, delay } = previewAt(
+        performance.now() + 7200 + index * 1590,
+      );
+      setStep(step);
+      timer = window.setTimeout(tick, delay + 1);
+    }
+    tick();
+    return () => clearTimeout(timer);
+  }, [frames, index, active]);
 
-  const current = active ? preview : undefined;
+  const current = active ? step : 9;
   return (
     <div className="art">
-      <img className="sketch" src={current?.src ?? art(cat, "sketch")} alt="" />
+      {frames && <img className="sketch" src={frames[current - 1]} alt="" />}
       <img
-        className="reference"
+        className={frames === null ? "template-photo" : "reference"}
         src={art(cat)}
         alt={"Referencia de " + cat.name}
       />
-      <span className="step-badge">Paso {current?.step ?? 9}</span>
+      {frames && <span className="step-badge">Paso {current}</span>}
     </div>
   );
 }
@@ -91,6 +81,7 @@ export function Home({
   active: boolean;
 }) {
   const animated = usePreviewMotion();
+  const { frames } = usePracticeSheets();
   return (
     <>
       <div className="hero">
@@ -127,7 +118,12 @@ export function Home({
             onClick={() => select(c)}
             key={c.id}
           >
-            <Preview cat={c} index={i} active={active && animated} />
+            <Preview
+              cat={c}
+              frames={frames[c.id]}
+              index={i}
+              active={active && animated}
+            />
             <div className="caption">
               <div>
                 {c.name}
@@ -249,34 +245,7 @@ export function Gallery({
   saved: boolean;
   switchTab: (saved: boolean) => void;
 }) {
-  const [loading, setLoading] = useState<Category>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!loading) return;
-    let active = true;
-    const cat = loading;
-    practiceFrames(cat).then(
-      (frames) => {
-        if (active)
-          open({
-            id: 0,
-            cat: cat.id,
-            frames,
-            photo: art(cat),
-            source: "Plantilla",
-          });
-      },
-      () => {
-        if (active) {
-          setLoading(undefined);
-          setError("No se pudo abrir la plantilla. Vuelve a intentarlo.");
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [loading, open]);
+  const { frames, retry } = usePracticeSheets();
   return (
     <div className="gallery">
       <h1>Galería</h1>
@@ -285,11 +254,7 @@ export function Gallery({
           <button
             key={name}
             aria-pressed={saved === !!i}
-            onClick={() => {
-              setLoading(undefined);
-              setError("");
-              switchTab(!!i);
-            }}
+            onClick={() => switchTab(!!i)}
           >
             {name}
           </button>
@@ -300,42 +265,62 @@ export function Gallery({
       ) : (
         <>
           <p>Elige una plantilla y practica gratis a tu ritmo.</p>
-          {error && <p role="alert">{error}</p>}
           <section className="grid practice">
-            {categories.map((c) => (
-              <article
-                className={"card " + c.id}
-                key={c.id}
-                aria-label={c.name}
-              >
-                <button
-                  className="practice-open"
-                  onClick={() => setLoading(c)}
-                  aria-label={"Abrir " + c.name}
+            {categories.map((c) => {
+              const steps = frames[c.id];
+              const photo = art(c);
+              const showSteps = () => {
+                if (steps)
+                  open({
+                    id: 0,
+                    cat: c.id,
+                    frames: steps,
+                    photo,
+                    source: "Plantilla",
+                  });
+              };
+              return (
+                <article
+                  className={"card " + c.id}
+                  key={c.id}
+                  aria-label={c.name}
                 >
-                  <div className="art">
-                    <img className="sketch" src={art(c, "sketch")} alt="" />
-                    <img className="reference" src={art(c)} alt="" />
-                  </div>
-                  <span>{c.name}</span>
-                </button>
-                <div className="practice-actions">
-                  <button onClick={() => setLoading(c)}>
-                    <Layers />
-                    {loading === c ? "Abriendo…" : "Paso a paso"}
-                  </button>
                   <button
-                    onClick={() => {
-                      setLoading(undefined);
-                      trace(art(c, "sketch"));
-                    }}
+                    className="practice-open"
+                    disabled={!steps}
+                    onClick={showSteps}
+                    aria-label={"Abrir " + c.name}
                   >
-                    <Copy />
-                    Calcar
+                    <div className="art">
+                      {steps && (
+                        <img className="sketch" src={steps[8]} alt="" />
+                      )}
+                      <img className="reference" src={photo} alt="" />
+                    </div>
+                    <span>{c.name}</span>
                   </button>
-                </div>
-              </article>
-            ))}
+                  <div className="practice-actions">
+                    {steps === null ? (
+                      <button onClick={retry}>Reintentar carga</button>
+                    ) : (
+                      <>
+                        <button disabled={!steps} onClick={showSteps}>
+                          <Layers />
+                          Paso a paso
+                        </button>
+                        <button
+                          disabled={!steps}
+                          onClick={() => steps && trace(steps[8])}
+                        >
+                          <Copy />
+                          Calcar
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </section>
         </>
       )}

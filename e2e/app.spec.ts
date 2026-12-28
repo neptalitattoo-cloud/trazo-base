@@ -188,6 +188,76 @@ test("Recarga sin conexión y genera otro ejemplo", async ({
   ).toBeVisible();
 });
 
+test("Las seis láminas quedan en caché y comparten el paso 9 sin conexión", async ({
+  page,
+  context,
+}) => {
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  const cached = await page.evaluate(async () => {
+    const cache = await caches.open(
+      (await caches.keys()).find((k) => k.startsWith("trazo-"))!,
+    );
+    return (await cache.keys())
+      .filter((r) => r.url.includes("/art/sheet-"))
+      .map((r) => r.url.split("/").pop())
+      .sort();
+  });
+  expect(cached).toEqual([
+    "sheet-animales.webp",
+    "sheet-cuerpo.webp",
+    "sheet-flores.webp",
+    "sheet-objetos.webp",
+    "sheet-paisajes.webp",
+    "sheet-rostros.webp",
+  ]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator(".step-badge")).toHaveText(Array(6).fill("Paso 9"));
+  const finished = await page.evaluateHandle(() =>
+    Array.from(
+      document.querySelectorAll<HTMLImageElement>(".grid .sketch"),
+      (img) => img.src,
+    ),
+  );
+  async function checkDrawings(selector: string) {
+    const drawings = page.locator(selector);
+    await expect(drawings).toHaveCount(6);
+    await expect
+      .poll(() =>
+        drawings.evaluateAll(
+          (images, sources) =>
+            images.every((el, i) => {
+              const img = el as HTMLImageElement;
+              return img.naturalWidth > 300 && img.src === sources[i];
+            }),
+          finished,
+        ),
+      )
+      .toBe(true);
+  }
+  await page.getByRole("button", { name: "Modo calco" }).click();
+  await checkDrawings("dialog .sketch");
+  await page.getByRole("button", { name: "Volver" }).click();
+  await navigate(page, "Galería");
+  await checkDrawings(".practice .sketch");
+  await page.getByRole("button", { name: "Abrir Animales" }).click();
+  await page.getByRole("slider", { name: "Paso", exact: true }).fill("9");
+  expect(
+    await page
+      .getByAltText("Dibujo del paso 9")
+      .evaluate(
+        (img, sources) => img.getAttribute("src") === sources[2],
+        finished,
+      ),
+  ).toBe(true);
+  await page.getByRole("button", { name: "Barrido" }).click();
+  await expect(page.getByAltText("Foto original")).toHaveAttribute(
+    "src",
+    /animal-photo\.webp$/,
+  );
+});
+
 async function checkViewerWidth(page: Page) {
   await checkFlow(page);
   const clipped = await page
@@ -761,6 +831,7 @@ test("Inicio anima las seis referencias locales y respeta el movimiento reducido
   await page.reload();
   const art = page.locator(".grid .art");
   await expect(art).toHaveCount(6);
+  await expect(art.locator(".sketch")).toHaveCount(6);
   await expect
     .poll(() =>
       art.evaluateAll((cards) =>
@@ -818,7 +889,7 @@ test("Inicio anima las seis referencias locales y respeta el movimiento reducido
   await expect(badges).toHaveText(Array(6).fill("Paso 9"));
   await page.waitForTimeout(2300);
   await expect(badges).toHaveText(Array(6).fill("Paso 9"));
-  await expect(art.locator('img[src$="-sketch.webp"]')).toHaveCount(6);
+  await expect(art.locator('img.sketch[src^="data:image/png"]')).toHaveCount(6);
   await checkFlow(page);
   expect(requests).toEqual([]);
 });
@@ -892,11 +963,13 @@ test("Para practicar permite calcar o seguir los nueve pasos sin subir fotos ni 
   ).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("article")).toHaveCount(6);
   const card = page.getByRole("article", { name: "Flores y plantas" });
+  const finished = await card.locator(".sketch").getAttribute("src");
+  expect(finished).toMatch(/^data:image\/png/);
   await card.getByRole("button", { name: "Calcar" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByAltText("Plantilla para calcar")).toHaveAttribute(
     "src",
-    /botanical-sketch.webp$/,
+    finished!,
   );
   await dialog.getByText("Volver").click();
   await card.getByRole("button", { name: "Paso a paso" }).click();
@@ -927,6 +1000,14 @@ test("Para practicar permite calcar o seguir los nueve pasos sin subir fotos ni 
   );
   await page.getByRole("button", { name: "Vista vertical" }).click();
   await expect(page.locator("figure")).toHaveCount(9);
+  expect(
+    await page
+      .locator("figure .sheet > img")
+      .evaluateAll(
+        (drawings) =>
+          new Set(drawings.map((img) => img.getAttribute("src"))).size,
+      ),
+  ).toBe(9);
   await page
     .locator("figure")
     .last()
@@ -934,7 +1015,7 @@ test("Para practicar permite calcar o seguir los nueve pasos sin subir fotos ni 
     .click();
   await expect(dialog.getByAltText("Plantilla para calcar")).toHaveAttribute(
     "src",
-    /botanical-sketch.webp$/,
+    finished!,
   );
   await dialog.getByText("Volver").click();
   await expect(page.locator("figure")).toHaveCount(9);
@@ -1034,6 +1115,8 @@ test("Modo calco desde Inicio permite mover, graduar, bloquear y volver sin cost
   await button("Fotos").click();
   await expect(dialog.locator("img[src$='-photo.webp']")).toHaveCount(6);
   await button("Dibujos").click();
+  const cat = await button("Animales").locator(".sketch").getAttribute("src");
+  expect(cat).toMatch(/^data:image\/png/);
   await button("Animales").click();
   await expect(button("Calco en pantalla")).toHaveAttribute(
     "aria-pressed",
@@ -1046,7 +1129,7 @@ test("Modo calco desde Inicio permite mover, graduar, bloquear y volver sin cost
   const image = dialog.getByAltText("Plantilla para calcar");
   const stage = dialog.locator(".trace-stage");
   const scale = dialog.getByRole("slider", { name: "Escala" });
-  await expect(image).toHaveAttribute("src", /animal-sketch.webp$/);
+  await expect(image).toHaveAttribute("src", cat!);
   const rect = (await stage.boundingBox())!;
   const x = rect.x + rect.width / 2,
     y = rect.y + rect.height / 2;
@@ -1146,8 +1229,11 @@ test("Modo calco acepta una foto propia y ofrece Calco en pantalla si se deniega
   );
   await dialog.getByRole("button", { name: "Usar Calco en pantalla" }).click();
   await dialog.getByText("Cambiar").click();
-  await dialog.getByRole("button", { name: "Objetos" }).click();
-  await expect(image).toHaveAttribute("src", /skull-sketch.webp$/);
+  const objects = dialog.getByRole("button", { name: "Objetos" });
+  const skull = await objects.locator(".sketch").getAttribute("src");
+  expect(skull).toMatch(/^data:image\/png/);
+  await objects.click();
+  await expect(image).toHaveAttribute("src", skull!);
   await dialog.getByText("Volver").click();
   await expect(page.getByText("0 monedas")).toBeVisible();
 });

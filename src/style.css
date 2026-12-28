@@ -253,9 +253,8 @@ p {
 }
 .art {
   height: clamp(140px, 19svh, 225px);
-  background: var(--bg);
+  background: white;
   position: relative;
-  isolation: isolate;
   overflow: hidden;
 }
 .sketch {
@@ -263,11 +262,12 @@ p {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  mix-blend-mode: multiply;
   padding: 4px;
 }
-.landscape .sketch {
-  mask-image: radial-gradient(ellipse 52% 56%, black 60%, transparent 98%);
+.caption,
+.practice-open > span,
+.trace-picker .card > span {
+  background: color-mix(in srgb, var(--bg) 55%, white);
 }
 .reference,
 .step-badge {

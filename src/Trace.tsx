@@ -17,6 +17,7 @@ import {
 import { art, categories } from "./catalog";
 import { centered, transformReference } from "./crop";
 import { decode } from "./engine";
+import { usePracticeSheets } from "./practice";
 import { usePhotoGestures } from "./usePhotoGestures";
 import { useFullScreen, useTracingDevices } from "./useTracingDevices";
 import "./trace.css";
@@ -29,6 +30,7 @@ function Picker({
   choose: (src: string) => void;
 }) {
   const [photos, showPhotos] = useState(false);
+  const { frames, retry } = usePracticeSheets();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const pending = useRef("");
@@ -107,21 +109,29 @@ function Picker({
         </div>
         <div className="grid">
           {categories.map((c) => {
-            const src = art(c, photos ? "photo" : "sketch");
+            const steps = frames[c.id];
+            const src = photos ? art(c) : steps?.[8];
+            const failed = !photos && steps === null;
             return (
               <button
                 className={"card " + c.id}
                 key={c.id}
-                onClick={() => choose(src)}
+                disabled={!src && !failed}
+                onClick={() => (src ? choose(src) : retry())}
               >
                 <div className="art">
-                  <img
-                    className={photos ? "template-photo" : "sketch"}
-                    src={src}
-                    alt=""
-                  />
+                  {src && (
+                    <img
+                      className={photos ? "template-photo" : "sketch"}
+                      src={src}
+                      alt=""
+                    />
+                  )}
                 </div>
-                <span>{c.name}</span>
+                <span>
+                  {failed ? "Reintentar carga de " : ""}
+                  {c.name}
+                </span>
               </button>
             );
           })}
