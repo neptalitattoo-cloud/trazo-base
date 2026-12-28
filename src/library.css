@@ -1,0 +1,398 @@
+.home {
+  padding-top: 6px;
+}
+.shelf-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.shelf-heading h2 {
+  margin-right: auto;
+  font-size: clamp(21px, 5.85vw, 32px);
+  text-align: left;
+}
+.slide {
+  border-radius: 50%;
+  background: white;
+  border: 1px solid var(--line);
+}
+.see-all,
+.studio-link {
+  color: #334dc9;
+  gap: 3px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.see-all {
+  margin-left: 10px;
+}
+.see-all svg {
+  width: 16px;
+  stroke-width: 2.4;
+}
+.strip,
+.filters {
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  gap: 16px;
+  padding: 6px 0 12px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+.strip::-webkit-scrollbar,
+.filters::-webkit-scrollbar {
+  display: none;
+}
+.strip > *,
+.filters > button {
+  scroll-snap-align: start;
+}
+.strip button:focus-visible,
+.filters button:focus-visible {
+  outline-offset: -3px;
+}
+.strip .tutorial {
+  flex: 0 0 clamp(184px, 21%, 240px);
+}
+.tutorial .art {
+  height: auto;
+  aspect-ratio: 1 / 1.06;
+}
+.tutorial .sketch {
+  padding: 5px 5px 12px;
+}
+.tutorial .reference {
+  transform: rotate(-6deg);
+  box-shadow: 0 3px 8px #33220d36;
+}
+.tutorial .caption {
+  font-size: clamp(16px, 1.4vw, 19px);
+  padding: 12px;
+  gap: 3px;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.tutorial .caption small {
+  display: block;
+  color: var(--ink);
+  opacity: 0.8;
+}
+.tutorial .caption svg {
+  width: 16px;
+  color: inherit;
+}
+dialog:has(.tutorial-grid) {
+  width: min(94%, 630px);
+  background: #faf9f5;
+}
+.tutorial-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.tutorial {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+.tutorial .caption {
+  flex: 1;
+}
+.trace-invite {
+  width: 100%;
+  position: relative;
+  background: #ffe3a3;
+  color: #443222;
+  border-radius: 26px;
+  margin: 16px 0 24px;
+  padding: 26px clamp(20px, 4vw, 52px);
+  justify-content: space-between;
+  overflow: hidden;
+  text-align: left;
+  min-height: 190px;
+}
+.trace-invite:hover {
+  background: #ffdd90;
+  color: #443222;
+}
+.trace-invite strong {
+  font:
+    580 clamp(26px, 4vw, 40px)/1.1 "Fraunces Variable",
+    serif;
+  letter-spacing: -0.05em;
+}
+.trace-invite small {
+  color: #634925;
+  font-size: 16px;
+  line-height: 1.35;
+  margin: 6px 0 15px;
+}
+.trace-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  color: #fff;
+  background: #344dcc;
+  border-radius: 30px;
+  padding: 10px 16px;
+}
+.trace-link svg {
+  width: 18px;
+  height: 18px;
+}
+.trace-art {
+  position: absolute;
+  height: 100%;
+  aspect-ratio: 1.65;
+  right: 6%;
+  top: 0;
+  background: radial-gradient(
+    ellipse 49% 49% at 50% 50%,
+    #ffc86f 0 99%,
+    transparent 100%
+  );
+}
+.trace-art img {
+  position: absolute;
+  background: white;
+  padding: 4px;
+  aspect-ratio: 1;
+  border-radius: 6%;
+  box-shadow: 0 5px 14px #72491140;
+  object-fit: cover;
+}
+.trace-ref {
+  top: 17%;
+  left: 9%;
+  width: 36%;
+  transform: rotate(-13deg);
+}
+.trace-paper {
+  top: 13%;
+  left: 35%;
+  width: 49%;
+  transform: rotate(9deg);
+}
+.trace-art svg {
+  position: absolute;
+  color: #976421;
+  fill: #fff;
+  top: 12%;
+  right: 3%;
+  width: 9%;
+  height: auto;
+  stroke-width: 1.2;
+}
+.pencil {
+  position: absolute;
+  left: 80%;
+  top: 35%;
+  width: 5%;
+  height: 57%;
+  border-radius: 3px;
+  transform: rotate(33deg);
+  background:
+    linear-gradient(#f87f74 10%, #90949c 10% 18%, transparent 18%),
+    linear-gradient(90deg, #25378c 28%, #405ae3 28% 72%, #7394ff 72%);
+  box-shadow: 2px 3px 3px #64370138;
+}
+.pencil::after {
+  content: "";
+  position: absolute;
+  top: 99%;
+  width: 100%;
+  height: 22%;
+  background: linear-gradient(#edba87 60%, #383547 60%);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.template {
+  position: relative;
+  min-width: 0;
+}
+.strip .template {
+  flex: 0 0 clamp(118px, 15%, 165px);
+}
+.template-open {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 16px;
+  font-weight: 680;
+  letter-spacing: -0.35px;
+}
+.template-open .art {
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 20px;
+  border: 1px solid #eae8e2;
+  box-shadow: 0 4px 12px #40331c08;
+}
+.template-open span {
+  display: block;
+  padding: 9px 3px 0;
+  line-height: 1.2;
+}
+.favorite {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  border-radius: 50%;
+  background: #ffffffeb;
+  box-shadow: 0 2px 8px #40331c14;
+  color: #48465a;
+}
+.favorite svg {
+  width: 19px;
+  height: 19px;
+}
+.favorite[aria-pressed="true"] {
+  background: #fff1ed;
+  color: #c64052;
+}
+.studio-link {
+  margin: 0 auto 12px;
+  gap: 8px;
+  padding: 0 16px;
+  background: #e8edff;
+}
+@media (min-width: 851px) and (max-height: 960px) {
+  .strip .tutorial {
+    flex-basis: clamp(172px, 17.5%, 190px);
+  }
+  .strip .tutorial .art {
+    aspect-ratio: 1.05;
+  }
+  .strip .tutorial .caption {
+    font-size: 17px;
+  }
+  .strip .template {
+    flex-basis: 11.5%;
+  }
+  .trace-invite {
+    margin: 6px 0 12px;
+    min-height: 156px;
+    padding-block: 16px;
+  }
+  .shelf-heading {
+    margin-bottom: 4px;
+  }
+}
+@media (max-width: 850px) {
+  .trace-invite > span:first-child {
+    width: 54%;
+  }
+  .trace-art {
+    width: 44%;
+    height: auto;
+    right: 1%;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+}
+@media (max-width: 600px) {
+  .home {
+    padding-top: 12px;
+  }
+  .shelf-heading {
+    margin-bottom: 4px;
+  }
+  .see-all {
+    font-size: 14px;
+    margin: 0;
+  }
+  .slide {
+    display: none;
+  }
+  .strip {
+    gap: 12px;
+  }
+  .strip .tutorial {
+    flex-basis: 43.5%;
+  }
+  .tutorial .art {
+    aspect-ratio: 1 / 1.13;
+  }
+  .tutorial .reference {
+    bottom: 8px;
+    left: 8px;
+    width: 38px;
+  }
+  .tutorial .caption {
+    padding: 10px 9px;
+    font-size: clamp(13px, 3.9vw, 17px);
+  }
+  .tutorial .caption svg {
+    display: none;
+  }
+  .tutorial-grid {
+    gap: 11px;
+  }
+  .trace-invite {
+    min-height: 160px;
+    margin: 6px 0 12px;
+    padding: 14px 18px;
+    border-radius: 21px;
+  }
+  .trace-invite > span:first-child {
+    width: 59%;
+  }
+  .trace-invite small {
+    font-size: 14px;
+    margin: 6px 0 12px;
+  }
+  .trace-link {
+    font-size: 13px;
+    padding: 8px 13px;
+  }
+  .trace-art {
+    width: 47%;
+    right: 0;
+    aspect-ratio: 1.3;
+  }
+  .trace-ref {
+    left: 6%;
+    width: 46%;
+  }
+  .trace-paper {
+    top: 26%;
+    width: 55%;
+    left: 30%;
+  }
+  .trace-art svg {
+    top: 7%;
+    right: 16%;
+  }
+  .pencil {
+    top: 35%;
+    height: 65%;
+  }
+  .strip .template {
+    flex-basis: 29%;
+  }
+  .template-open {
+    font-size: 14px;
+  }
+  .template-open .art {
+    border-radius: 16px;
+  }
+  .strip .favorite {
+    top: 0;
+    right: 0;
+    min-width: 38px;
+    min-height: 38px;
+  }
+  .strip .favorite svg {
+    width: 17px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .strip,
+  .filters {
+    scroll-behavior: auto;
+  }
+}

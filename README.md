@@ -1,6 +1,6 @@
 # Trazo Base
 
-Practica el dibujo con tu foto o con uno de los doce ejemplos integrados. La aplicación usa React, Vite y TypeScript estricto.
+Practica el dibujo con tu foto o con las diez láminas de nueve pasos incluidas. La aplicación usa React, Vite y TypeScript estricto.
 
 ## Ejecutar en local
 
@@ -13,15 +13,21 @@ npm run dev
 
 Abre la dirección de Vite con la ruta `/trazo-base/`.
 
-1. Elige **Rostros**, **Partes del cuerpo**, **Animales**, **Paisajes**, **Flores y plantas** u **Objetos**.
-2. Usa **Subir foto** o **Cámara**, o prueba con un ejemplo. Arrastra la foto y amplíala con dos dedos o con **Zoom**. **Centrar** restablece el encuadre. Pulsa **Continuar** y luego **Crear mi dibujo paso a paso**. Para practicar sin enviar la foto elige **Dibujar gratis sin conexión** o activa **Modo local** en Ajustes.
+1. Desliza **Tutoriales paso a paso** o pulsa **Ver todo**. Puedes elegir **Rostros**, **Partes del cuerpo**, **Animales**, **Paisajes**, **Flores y plantas**, **Objetos**, **Anime**, **Parejas**, **Autos** o **Frutas y verduras**. En cada tema puedes practicar el ejemplo gratis.
+2. Usa **Subir foto** o **Cámara**, o prueba con un ejemplo. Arrastra la foto y amplíala con dos dedos o con **Zoom**. **Centrar** restablece el encuadre. Pulsa **Continuar**. Para generar con IA puedes mantener **Lápiz limpio** o elegir **Carbón marcado**, **Tinta anime**, **Línea arquitectónica**, **Boceto suave** o **Acuarela**. Pulsa **Crear mi dibujo paso a paso**. Para practicar sin enviar la foto elige **Dibujar gratis sin conexión** o activa **Modo local** en Ajustes.
 3. Sigue las nueve instrucciones con las flechas o en **Vista vertical**. Arrastra **Barrido** para comparar. Toca **Foto original** para ajustar la opacidad o mantén pulsado más de 0,4 segundos para ver la foto completa. Para volver a encuadrar, toca **Tu foto**.
 
-En **Inicio**, las tarjetas muestran los nueve pasos de cada ejemplo. Si el dispositivo tiene activada la reducción de movimiento, muestran el último paso. En **Galería → Para practicar**, cada plantilla se abre gratis con **Paso a paso** o **Calcar**. En **Mis dibujos** puedes abrir o eliminar los dibujos guardados en este dispositivo.
+En **Inicio**, las tarjetas muestran los nueve pasos de cada ejemplo. Si el dispositivo tiene activada la reducción de movimiento, muestran el último paso. En **Galería → Para practicar**, cada plantilla se abre gratis con **Paso a paso** o **Calcar**. En **Mis dibujos** puedes abrir o eliminar los dibujos guardados en este dispositivo. Las creaciones con IA conservan el estilo elegido.
+
+### Privacidad
+
+Antes del primer envío a un servicio de IA, también en el laboratorio, la aplicación pide permiso. **Permitir y continuar** guarda la decisión en este navegador e inicia la acción pendiente. **Ahora no** cancela el envío sin descontar monedas. En **Ajustes → Privacidad → Procesamiento de fotos con IA** puedes conceder o retirar el permiso sin borrar tus dibujos. El calco, las plantillas y la generación local funcionan sin enviar fotos.
 
 ### Modo calco
 
-Desde **Inicio → Modo calco**, elige una foto propia, la cámara o una plantilla de dibujo o de foto. También puedes pulsar **Calcar** en cualquier paso del visor. **Volver** te devuelve al paso que estabas viendo. El calco funciona sin monedas y las imágenes se quedan en tu dispositivo.
+Abre **Estudio de calco** desde **Inicio → Modo calco**, desde **Ver todo** en las plantillas o desde **Galería**. **Calca una foto** permite elegir una foto o hacerla con la cámara. **Generación con IA** abre el paso **Tu foto** con el tema que hayas filtrado. Toca el nombre del tema sobre la foto para cambiarlo.
+
+Filtra las plantillas por tema o por **Favoritos**. El corazón guarda tanto el dibujo como su referencia en la lista de favoritos del navegador. Toca una plantilla o pulsa **Calcar** en cualquier paso del visor. Elige **Dibujar con cámara** o **Dibujar en pantalla** y cambia de modo cuando quieras. **Volver** te devuelve al paso que estabas viendo. El calco funciona sin monedas y las imágenes se quedan en tu dispositivo.
 
 - En **Calco en pantalla**, pon el papel sobre la pantalla iluminada. Arrastra la imagen para moverla y pellizca para cambiar el tamaño. Puedes girarla, voltearla, ajustar la opacidad y añadir una cuadrícula.
 - En **Proyector con cámara**, coloca el teléfono en un soporte con la cámara trasera apuntando al papel. Pulsa **Zoom** para alternar entre 1x y 2x. Al cambiar al calco en pantalla o salir del proyector, se apaga la cámara.
@@ -54,12 +60,12 @@ Para preparar los recursos web de Capacitor ejecuta `VITE_BASE=/ npm run build`.
 
 ## Arquitectura
 
-- `src/catalog.ts` contiene seis categorías y 54 instrucciones. El par de imágenes de Animales en `public/art/` se generó para esta aplicación. El resto procede del conjunto autorizado de ejemplos. Los tipos DM Sans y Fraunces se sirven localmente.
+- `src/catalog.ts` contiene diez categorías y 90 instrucciones de práctica. El par de imágenes de Animales en `public/art/` se generó para esta aplicación. El resto procede del conjunto autorizado de ejemplos. Los tipos DM Sans y Fraunces se sirven localmente.
 - `src/main.tsx` coordina las pantallas, ajustes y tienda. `src/components.tsx` reúne el visor, los controles de comparación y los diálogos.
-- `src/Library.tsx` muestra los ejemplos y los proyectos guardados. `src/practice.ts` recorta las seis láminas locales `public/art/sheet-*.webp` de Nano Banana 3 por filas. Cada cuadrícula tiene un origen y un tamaño de celda medidos sobre el original de 1024 × 1024. Inicio, Galería y Modo calco comparten los nueve pasos en memoria. Si se sustituye una lámina, conviene comprobar sus márgenes y ejecutar `tests/practice.test.ts`, que reconstruye cada original píxel a píxel.
-- `src/Trace.tsx` permite calcar fotos y dibujos. `src/useTracingDevices.ts` gestiona la cámara, la pantalla completa y la suspensión.
+- `src/Library.tsx` muestra los ejemplos y los proyectos guardados. `src/practice.ts` recorta las diez láminas locales `public/art/sheet-*.webp` de Nano Banana 3 por filas. Cada cuadrícula tiene un origen y un tamaño de celda medidos sobre el original de 1024 × 1024. Inicio, Galería y Modo calco comparten los nueve pasos en memoria. Si se sustituye una lámina, conviene comprobar sus márgenes y ejecutar `tests/practice.test.ts`, que reconstruye cada original píxel a píxel.
+- `src/Trace.tsx` permite calcar fotos y dibujos. `src/Templates.tsx` comparte las plantillas y los favoritos entre el Inicio y el Estudio. `src/useTracingDevices.ts` gestiona la cámara, la pantalla completa y la suspensión.
 - `src/Photo.tsx` y `src/crop.ts` permiten desplazar y ampliar la foto sin dejar huecos. El recorte es un JPEG cuadrado de 900 × 900. Se usa el mismo archivo para la generación y la comparación. El original se conserva durante la sesión de edición. Al reabrir un dibujo se parte del recorte guardado.
-- `src/engine.ts` mezcla guías, contornos y rayado en nueve vistas de 720 píxeles para la generación local desde el Paso 2 y el laboratorio. Usa guías por categoría para los ejemplos y aproxima los bordes de las fotos propias o reencuadradas con segmentos. Las guías son orientativas.
+- `src/engine.ts` mezcla guías, contornos y rayado en nueve vistas de 720 píxeles para la generación local desde el Paso 2 y el laboratorio. Usa guías por categoría para los seis ejemplos originales y aproxima los bordes de las fotos propias o reencuadradas con segmentos. Los cuatro temas nuevos usan su lámina real para el ejemplo local sin reencuadrar. Las guías son orientativas.
 - `src/storage.ts` guarda la referencia normalizada y los nueve pasos del visor en IndexedDB. **Mis dibujos** los recupera en el mismo navegador y origen. Al leer los proyectos antiguos, `digital` y `paper` se muestran como **Rostros** sin reescribir los originales. Las demás categorías conservan sus identificadores. Borrar datos del sitio o agotar la cuota afecta a la biblioteca. Los resultados del laboratorio son temporales.
 - `vite.config.ts` genera un trabajador de servicio que activa cada versión en cuanto termina de guardar sus recursos. Las navegaciones e `index.html` consultan la red primero y recurren a la caché sin conexión. Al volver a la aplicación se buscan actualizaciones. Si hay una nueva versión, se recarga al llegar a la pantalla de temas sin diálogos abiertos. Las solicitudes externas quedan fuera de la caché.
 

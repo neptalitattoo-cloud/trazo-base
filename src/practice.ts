@@ -14,6 +14,11 @@ const sheets: Record<
   landscape: { file: "sheet-paisajes.webp" },
   botanical: { file: "sheet-flores.webp", y: 10, side: 341 },
   skull: { file: "sheet-objetos.webp" },
+  anime: { file: "sheet-anime.webp" },
+  // Los hombros llegan hasta el límite entre columnas (341 y 682 px).
+  couple: { file: "sheet-parejas.webp", y: 1, side: 1024 / 3 },
+  car: { file: "sheet-autos.webp" },
+  fruit: { file: "sheet-frutas.webp" },
 };
 
 async function readSheet(category: Category) {
@@ -21,17 +26,20 @@ async function readSheet(category: Category) {
   const image = await decode(import.meta.env.BASE_URL + "art/" + file);
   const canvas = document.createElement("canvas");
   const margin = 4;
-  canvas.width = canvas.height = side + 2 * margin;
+  canvas.width = canvas.height = Math.ceil(side) + 2 * margin;
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "white";
 
   return Array.from({ length: 9 }, (_, i) => {
-    const left = x + (i % 3) * side;
-    const top = y + Math.floor(i / 3) * side;
+    const col = i % 3,
+      row = Math.floor(i / 3);
+    const cut = (n: number) => Math.floor(n * side);
+    const left = x + cut(col);
+    const top = y + cut(row);
     // La última fila o columna puede terminar en el borde del archivo.
     // Completa el papel en blanco sin estirar ni recomprimir los trazos.
-    const w = Math.min(side, image.width - left);
-    const h = Math.min(side, image.height - top);
+    const w = Math.min(x + cut(col + 1), image.width) - left;
+    const h = Math.min(y + cut(row + 1), image.height) - top;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(image, left, top, w, h, margin, margin, w, h);
     return canvas.toDataURL("image/png");

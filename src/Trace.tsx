@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Camera,
+  ChevronRight,
+  Heart,
+  Sparkles,
+  Tablet,
   ChevronLeft,
   FlipHorizontal,
   Grid3X3,
@@ -14,23 +18,62 @@ import {
   Sun,
   VideoOff,
 } from "lucide-react";
-import { art, categories } from "./catalog";
+import { categories, categoryFor, type Category } from "./catalog";
 import { centered, transformReference } from "./crop";
 import { decode } from "./engine";
-import { usePracticeSheets } from "./practice";
+import { Templates, type Favorites } from "./Templates";
 import { usePhotoGestures } from "./usePhotoGestures";
 import { useFullScreen, useTracingDevices } from "./useTracingDevices";
 import "./trace.css";
 
+const filters = [
+  ["all", "Todo"],
+  ["favorites", "Favoritos"],
+  ...[
+    "portrait",
+    "animal",
+    "anime",
+    "couple",
+    "car",
+    "fruit",
+    "landscape",
+    "botanical",
+    "hand",
+    "skull",
+  ].map((id) => [
+    id,
+    id === "botanical"
+      ? "Flores"
+      : id === "hand"
+        ? "Cuerpo"
+        : categoryFor(id).name,
+  ]),
+];
+
+type StudioProps = {
+  favorites: Favorites;
+  create: (cat: Category) => void;
+  localHint?: string;
+};
+
 function Picker({
   back,
   choose,
-}: {
+  favorites,
+  create,
+  localHint,
+}: StudioProps & {
   back: () => void;
   choose: (src: string) => void;
 }) {
   const [photos, showPhotos] = useState(false);
-  const { frames, retry } = usePracticeSheets();
+  const [uploading, setUploading] = useState(false);
+  const [filter, setFilter] = useState("all");
+  const items = categories.filter((c) =>
+    filter === "favorites"
+      ? favorites.ids.includes(c.id)
+      : filter === "all" || filter === c.id,
+  );
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const pending = useRef("");
@@ -67,9 +110,9 @@ function Picker({
           <ChevronLeft />
           Volver
         </button>
-        <h1>Modo calco</h1>
+        <h1>Estudio de calco</h1>
       </div>
-      <p>Elige lo que quieres calcar. Tu foto se queda en este dispositivo.</p>
+
       <fieldset disabled={loading}>
         {[gallery, camera].map((ref, i) => (
           <input
@@ -86,19 +129,53 @@ function Picker({
             }}
           />
         ))}
-        <div className="actions trace-upload">
-          <button onClick={() => gallery.current?.click()}>
+        <div className="studio-actions">
+          <button
+            aria-label="Calca una foto"
+            aria-expanded={uploading}
+            onClick={() => setUploading(!uploading)}
+          >
             <ImagePlus />
-            Subir una foto
+            <strong>Calca una foto</strong>
+            <small>Usa tu galería o cámara</small>
           </button>
-          <button onClick={() => camera.current?.click()}>
-            <Camera />
-            Cámara
+          <button
+            aria-label="Generación con IA"
+            onClick={() => create(categoryFor(filter))}
+          >
+            <Sparkles />
+            <strong>Generación con IA</strong>
+            <small>{localHint ?? "Crea un dibujo en 9 pasos"}</small>
           </button>
         </div>
-        {loading && <p role="status">Abriendo la foto…</p>}
-        {error && <p role="alert">{error}</p>}
-        <h2>Plantillas de práctica</h2>
+        {uploading && (
+          <div className="studio-upload">
+            <p>Al calcar, tu foto se queda en este dispositivo.</p>
+            <div className="actions trace-upload">
+              <button onClick={() => gallery.current?.click()}>
+                <ImagePlus /> Subir una foto
+              </button>
+              <button onClick={() => camera.current?.click()}>
+                <Camera /> Cámara
+              </button>
+            </div>
+            {loading && <p role="status">Abriendo la foto…</p>}
+            {error && <p role="alert">{error}</p>}
+          </div>
+        )}
+        <h2>Plantillas para calcar</h2>
+        <div className="filters" role="group" aria-label="Filtrar plantillas">
+          {filters.map(([id, name]) => (
+            <button
+              key={id}
+              aria-pressed={filter === id}
+              onClick={() => setFilter(id)}
+            >
+              {id === "favorites" && <Heart />}
+              {name}
+            </button>
+          ))}
+        </div>
         <div className="segments" role="group" aria-label="Tipo de plantilla">
           <button aria-pressed={!photos} onClick={() => showPhotos(false)}>
             Dibujos
@@ -107,36 +184,68 @@ function Picker({
             Fotos
           </button>
         </div>
-        <div className="grid">
-          {categories.map((c) => {
-            const steps = frames[c.id];
-            const src = photos ? art(c) : steps?.[8];
-            const failed = !photos && steps === null;
-            return (
-              <button
-                className={"card " + c.id}
-                key={c.id}
-                disabled={!src && !failed}
-                onClick={() => (src ? choose(src) : retry())}
-              >
-                <div className="art">
-                  {src && (
-                    <img
-                      className={photos ? "template-photo" : "sketch"}
-                      src={src}
-                      alt=""
-                    />
-                  )}
-                </div>
-                <span>
-                  {failed ? "Reintentar carga de " : ""}
-                  {c.name}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        {items.length ? (
+          <div className="grid">
+            <Templates
+              items={items}
+              photos={photos}
+              favorites={favorites}
+              choose={choose}
+            />
+          </div>
+        ) : (
+          <div className="empty">
+            <Heart />
+            <h2>Aún no tienes favoritos</h2>
+            <p>Toca el corazón de una plantilla para guardarla aquí.</p>
+            <button className="primary" onClick={() => setFilter("all")}>
+              Ver plantillas
+            </button>
+          </div>
+        )}
       </fieldset>
+    </div>
+  );
+}
+
+function Method({
+  src,
+  back,
+  start,
+}: {
+  src: string;
+  back: () => void;
+  start: (camera: boolean) => void;
+}) {
+  return (
+    <div className="trace-method">
+      <button onClick={back}>
+        <ChevronLeft /> Volver
+      </button>
+      <h1>¿Cómo vas a calcar?</h1>
+      <img src={src} alt="Imagen elegida para calcar" />
+      <button aria-label="Dibujar con cámara" onClick={() => start(true)}>
+        <Camera />
+        <span>
+          Dibujar con cámara
+          <small>
+            Apoya el teléfono sobre unos libros o un trípode. Mira la pantalla
+            mientras trazas sobre el papel.
+          </small>
+        </span>
+        <ChevronRight />
+      </button>
+      <button aria-label="Dibujar en pantalla" onClick={() => start(false)}>
+        <Tablet />
+        <span>
+          Dibujar en pantalla
+          <small>
+            Sube el brillo y coloca una hoja fina sobre la pantalla para seguir
+            las líneas.
+          </small>
+        </span>
+        <ChevronRight />
+      </button>
     </div>
   );
 }
@@ -173,24 +282,26 @@ function Range({
 }
 
 function Workspace({
+  initialCamera,
   src,
   back,
   change,
   locked,
   setLocked,
 }: {
+  initialCamera: boolean;
   src: string;
   back: () => void;
   change: () => void;
   locked: boolean;
   setLocked: (v: boolean) => void;
 }) {
-  const [camera, setCamera] = useState(false);
+  const [camera, setCamera] = useState(initialCamera);
   const [grid, setGrid] = useState(false);
   const [position, setPosition] = useState(centered);
   const [angle, setAngle] = useState(0);
   const [flipped, setFlipped] = useState(false);
-  const [opacity, setOpacity] = useState(100);
+  const [opacity, setOpacity] = useState(initialCamera ? 55 : 100);
   const [zoom, setZoom] = useState(1);
   const { video, unavailable } = useTracingDevices(camera);
   const { workspace, expanded, toggle } = useFullScreen();
@@ -409,14 +520,24 @@ function Workspace({
 export function Trace({
   initial,
   close,
-}: {
+  favorites,
+  create,
+  localHint,
+}: StudioProps & {
   initial: string;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [src, setSrc] = useState(initial);
   const [locked, setLocked] = useState(false);
-  const [picking, setPicking] = useState(!initial);
+  const [stage, setStage] = useState<"picker" | "method" | "workspace">(
+    initial ? "method" : "picker",
+  );
+  const [camera, setCamera] = useState(false);
+  const [fromPicker, setFromPicker] = useState(false);
+  useLayoutEffect(() => {
+    dialog.current!.scrollTop = 0;
+  }, [stage]);
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
@@ -429,8 +550,11 @@ export function Trace({
     [src],
   );
   function back() {
-    if (picking && src) setPicking(false);
-    else close();
+    if (stage === "picker" && src) setStage("workspace");
+    else if (stage === "method" && fromPicker) {
+      setSrc("");
+      setStage("picker");
+    } else close();
   }
   return (
     <dialog
@@ -442,21 +566,35 @@ export function Trace({
         if (!locked) back();
       }}
     >
-      {picking ? (
+      {stage === "picker" ? (
         <Picker
+          create={create}
+          localHint={localHint}
+          favorites={favorites}
           back={back}
           choose={(url) => {
             setSrc(url);
-            setPicking(false);
+            setFromPicker(true);
+            setStage("method");
+          }}
+        />
+      ) : stage === "method" ? (
+        <Method
+          src={src}
+          back={back}
+          start={(project) => {
+            setCamera(project);
+            setStage("workspace");
           }}
         />
       ) : (
         <Workspace
+          initialCamera={camera}
           locked={locked}
           setLocked={setLocked}
           src={src}
           back={back}
-          change={() => setPicking(true)}
+          change={() => setStage("picker")}
         />
       )}
     </dialog>

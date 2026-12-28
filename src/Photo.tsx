@@ -8,13 +8,23 @@ import {
 import {
   ArrowRight,
   Camera,
+  ChevronDown,
+  Layers,
   Crop as CropIcon,
   Images,
   ZoomIn,
   RotateCcw,
   Check,
 } from "lucide-react";
-import { art, type Category } from "./catalog";
+import {
+  art,
+  categories,
+  categoryFor,
+  illustration,
+  type Category,
+} from "./catalog";
+import { usePracticeSheets } from "./practice";
+import type { Drawing } from "./storage";
 import {
   centered,
   exportCrop,
@@ -127,13 +137,15 @@ export function Photo({
   selection,
   set,
   children,
-  showTitle,
+  changeCategory,
+  practice,
 }: {
   cat: Category;
   selection: Selection;
   set: (s: Selection) => void;
   children?: ReactNode;
-  showTitle?: boolean;
+  changeCategory?: (cat: Category) => void;
+  practice?: (drawing: Drawing) => void;
 }) {
   const [error, msg] = useState("");
   const [replace, setReplace] = useState(false);
@@ -143,8 +155,11 @@ export function Photo({
     source: string | File;
   }>();
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
+  const { frames } = usePracticeSheets();
+  const steps = frames[cat.id];
   const sample = art(cat),
-    sketch = art(cat, "sketch");
+    sketch = illustration(cat, steps);
+  const showTitle = !!changeCategory;
   const { source, framed } = selection;
   const ready = !!framed && !replace && showTitle;
   async function start(original: string | File) {
@@ -183,7 +198,22 @@ export function Photo({
       <fieldset className="setup" disabled={loading}>
         <div className="sample">
           <img src={framed ? framed.photo : source} alt={cat.name} />
-          {showTitle && <span className="subject">{cat.name}</span>}
+          {changeCategory && (
+            <label className="subject">
+              {cat.name} <ChevronDown />
+              <select
+                aria-label="Tema del dibujo"
+                value={cat.id}
+                onChange={(e) => changeCategory(categoryFor(e.target.value))}
+              >
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button className="adjust" onClick={() => start(source)}>
             <CropIcon />
             {framed ? "Volver a encuadrar" : "Encuadrar"}
@@ -223,21 +253,40 @@ export function Photo({
               {error && <p role="alert">{error}</p>}
               <p className="or">O usa un ejemplo</p>
               <div className="actions examples">
-                {[sample, sketch].map((s, i) => (
-                  <button
-                    key={s}
-                    aria-pressed={source === s}
-                    onClick={() => {
-                      msg("");
-                      set({ source: s });
-                    }}
-                  >
-                    <img src={s} alt="" />
-                    {i ? "Ilustración" : "Foto de ejemplo"}
-                    {source === s && <Check />}
-                  </button>
-                ))}
+                {[sample, sketch].map(
+                  (s, i) =>
+                    s && (
+                      <button
+                        key={s}
+                        aria-pressed={source === s}
+                        onClick={() => {
+                          msg("");
+                          set({ source: s });
+                        }}
+                      >
+                        <img src={s} alt="" />
+                        {i ? "Ilustración" : "Foto de ejemplo"}
+                        {source === s && <Check />}
+                      </button>
+                    ),
+                )}
               </div>
+              {practice && steps && (
+                <button
+                  className="practice-example"
+                  onClick={() =>
+                    practice({
+                      id: 0,
+                      cat: cat.id,
+                      frames: steps,
+                      photo: sample,
+                      source: "Plantilla",
+                    })
+                  }
+                >
+                  <Layers /> Practicar el ejemplo gratis · 9 pasos
+                </button>
+              )}
             </>
           )}
           {children}

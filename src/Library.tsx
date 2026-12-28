@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
+  ChevronLeft,
   ChevronRight,
   Copy,
   Images,
   Layers,
-  PencilLine,
+  Sparkle,
   Trash2,
 } from "lucide-react";
 import { art, categories, categoryFor, type Category } from "./catalog";
 import { previewAt, usePracticeSheets } from "./practice";
+import { Templates, type Favorites } from "./Templates";
 import { Modal } from "./components";
 import { all, removeDrawing, type Drawing } from "./storage";
 
@@ -71,70 +73,135 @@ function Preview({
   );
 }
 
+function Shelf({
+  title,
+  showAll,
+  children,
+}: {
+  title: string;
+  showAll: () => void;
+  children: ReactNode;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  function slide(direction: number) {
+    const row = strip.current!;
+    row.scrollBy({ left: direction * row.clientWidth * 0.8 });
+  }
+  return (
+    <section className="shelf" aria-label={title}>
+      <div className="shelf-heading">
+        <h2>{title}</h2>
+        <button
+          className="slide"
+          aria-label="Deslizar a la izquierda"
+          onClick={() => slide(-1)}
+        >
+          <ChevronLeft />
+        </button>
+        <button
+          className="slide"
+          aria-label="Deslizar a la derecha"
+          onClick={() => slide(1)}
+        >
+          <ChevronRight />
+        </button>
+        <button className="see-all" onClick={showAll}>
+          Ver todo <ChevronRight />
+        </button>
+      </div>
+      <div className="strip" ref={strip}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+// En la segunda tira destacamos ejemplos distintos a los primeros tutoriales.
+const featured = ["animal", "anime", "car", "fruit"];
+const templates = [
+  ...featured.map(categoryFor),
+  ...categories.filter((c) => !featured.includes(c.id)),
+];
+
 export function Home({
   select,
   trace,
   active,
+  favorites,
+  showAll,
+  setShowAll,
 }: {
   select: (cat: Category) => void;
-  trace: () => void;
+  trace: (src: string) => void;
   active: boolean;
+  favorites: Favorites;
+  showAll: boolean;
+  setShowAll: (show: boolean) => void;
 }) {
   const animated = usePreviewMotion();
   const { frames } = usePracticeSheets();
-  return (
-    <>
-      <div className="hero">
-        <h1>
-          ¿Qué quieres{" "}
-          <span>
-            dibujar?
-            <svg
-              viewBox="0 0 210 14"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              <path d="M4 11Q94 -3 205 8Q104 5 28 13" fill="currentColor" />
-            </svg>
-          </span>
-        </h1>
-      </div>
-      <button className="trace-invite" onClick={trace} aria-label="Modo calco">
-        <span className="layers-icon">
-          <Copy />
-          <PencilLine />
-        </span>
-        <span>
-          Modo calco <em>Gratis</em>
-          <small>Calca una foto o una plantilla.</small>
-        </span>
-        <ArrowRight />
+  const cards = (playing: boolean) =>
+    categories.map((c, i) => (
+      <button
+        className={"card tutorial " + c.id}
+        aria-label={c.name}
+        onClick={() => select(c)}
+        key={c.id}
+      >
+        <Preview
+          cat={c}
+          frames={frames[c.id]}
+          index={i}
+          active={playing && animated}
+        />
+        <div className="caption">
+          <div>
+            {c.name}
+            <small>9 pasos</small>
+          </div>
+          <ChevronRight />
+        </div>
       </button>
-      <section className="grid" aria-label="Elige un tema">
-        {categories.map((c, i) => (
-          <button
-            className={"card " + c.id}
-            aria-label={c.name}
-            onClick={() => select(c)}
-            key={c.id}
-          >
-            <Preview
-              cat={c}
-              frames={frames[c.id]}
-              index={i}
-              active={active && animated}
-            />
-            <div className="caption">
-              <div>
-                {c.name}
-                <small>{c.detail}</small>
-              </div>
-              <ChevronRight />
-            </div>
-          </button>
-        ))}
-      </section>
-    </>
+    ));
+  return (
+    <div className="home">
+      <Shelf title="Tutoriales paso a paso" showAll={() => setShowAll(true)}>
+        {cards(active)}
+      </Shelf>
+      <button
+        className="trace-invite"
+        onClick={() => trace("")}
+        aria-label="Modo calco"
+      >
+        <span>
+          <strong>Modo calco</strong>
+          <small>Calca una foto o una plantilla en papel o en pantalla.</small>
+          <span className="trace-link">
+            Abrir estudio <ArrowRight />
+          </span>
+        </span>
+        <span className="trace-art" aria-hidden="true">
+          <Sparkle />
+          <img className="trace-ref" src={art(categoryFor("animal"))} alt="" />
+          {frames.animal && (
+            <img className="trace-paper" src={frames.animal[8]} alt="" />
+          )}
+          <span className="pencil" />
+        </span>
+      </button>
+      <Shelf title="Plantillas para calcar" showAll={() => trace("")}>
+        <Templates items={templates} favorites={favorites} choose={trace} />
+      </Shelf>
+      {showAll && (
+        <Modal
+          title="Tutoriales paso a paso"
+          close={() => setShowAll(false)}
+          wide
+        >
+          <div className="tutorial-grid">{cards(true)}</div>
+        </Modal>
+      )}
+    </div>
   );
 }
 
@@ -201,6 +268,7 @@ function Saved({
               <span>
                 {name}
                 <small>{date}</small>
+                {d.style && <small>{d.style}</small>}
               </span>
             </button>
             <button
@@ -260,6 +328,9 @@ export function Gallery({
           </button>
         ))}
       </div>
+      <button className="studio-link" onClick={() => trace("")}>
+        <Copy /> Estudio de calco <ArrowRight />
+      </button>
       {saved ? (
         <Saved open={open} home={home} />
       ) : (

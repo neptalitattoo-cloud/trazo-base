@@ -15,6 +15,8 @@ import {
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/fraunces";
 import "./style.css";
+import "./library.css";
+import "./preferences.css";
 import { categories, categoryFor, art, type Category } from "./catalog";
 import {
   restoreKeys,
@@ -24,6 +26,9 @@ import {
   saveProxy,
   cleanProxyUrl,
   usesProxy,
+  drawingStyles,
+  sendsPhoto,
+  type DrawingStyle,
   type Outcome,
   type Proxy,
 } from "./providers";
@@ -35,6 +40,9 @@ import { Photo, activePhoto, type Selection } from "./Photo";
 import { centered } from "./crop";
 import { Home, Gallery } from "./Library";
 import { Trace } from "./Trace";
+import { useFavorites } from "./Templates";
+import { StylePicker } from "./StylePicker";
+import { useConsent } from "./Consent";
 
 function ProxySettings({
   proxy,
@@ -195,6 +203,7 @@ function App() {
   const [screen, page] = useState<Screen | "gallery">("home"),
     [modal, open] = useState(""),
     [cat, choose] = useState(categories[0]),
+    [style, chooseStyle] = useState<DrawingStyle>(drawingStyles[0]),
     [selection, set] = useState<Selection>({ source: art(cat) }),
     [saved, setSaved] = useState(false),
     [tracing, setTracing] = useState<string>(),
@@ -221,6 +230,8 @@ function App() {
       return restoreKeys(keys);
     }),
     [proxy, setProxy] = useState<Proxy>(readProxy);
+  const favorites = useFavorites();
+  const consent = useConsent(providers.some((p) => p.key));
   const atHome =
     screen === "home" && !modal && !settings && tracing === undefined;
   useUpdates(atHome);
@@ -249,11 +260,15 @@ function App() {
   }
   function select(c: Category) {
     choose(c);
+    chooseStyle(drawingStyles[0]);
     set({ source: art(c) });
     go("photo");
   }
   function openDrawing(d: Drawing) {
     choose(categoryFor(d.cat));
+    chooseStyle(
+      drawingStyles.find((item) => item.name === d.style) ?? drawingStyles[0],
+    );
     set(
       d.id === 0
         ? { source: d.photo }
@@ -265,12 +280,17 @@ function App() {
     view(d);
     go("viewer");
   }
-  async function create(useLocal: boolean) {
-    const p = useLocal ? providers[3] : selected;
+  function create(useLocal: boolean) {
     if (!useLocal && !coins) {
       open("shop");
       return;
     }
+    if (!useLocal && sendsPhoto(selected, proxy))
+      consent.authorize(() => run(false));
+    else void run(useLocal);
+  }
+  async function run(useLocal: boolean) {
+    const p = useLocal ? providers[3] : selected;
     wait(true);
     msg("");
     async function process() {
@@ -278,7 +298,7 @@ function App() {
         outcome: Outcome = {},
         frames = await generate(
           p,
-          request(photo, cat, !!selection.framed),
+          request(photo, cat, !!selection.framed, style),
           fail,
           proxy,
           outcome,
@@ -289,6 +309,7 @@ function App() {
         frames,
         cat: cat.id,
         source: outcome.source ?? p.name,
+        style: outcome.via === "local" ? undefined : style.name,
       };
       await save(d);
       view(d);
@@ -339,7 +360,7 @@ function App() {
         </div>
       </header>
       <main hidden={settings}>
-        {screen !== "gallery" && (
+        {(screen === "photo" || screen === "viewer") && (
           <Progress screen={screen} busy={busy} go={go} />
         )}
         {screen === "gallery" ? (
@@ -353,7 +374,14 @@ function App() {
             />
           )
         ) : screen === "home" ? (
-          <Home select={select} trace={() => setTracing("")} active={atHome} />
+          <Home
+            select={select}
+            trace={setTracing}
+            active={atHome}
+            favorites={favorites}
+            showAll={modal === "tutorials"}
+            setShowAll={(show) => open(show ? "tutorials" : "")}
+          />
         ) : screen === "photo" ? (
           <fieldset disabled={busy} className="photo-page">
             <Photo
@@ -363,8 +391,14 @@ function App() {
                 set(s);
                 msg("");
               }}
-              showTitle
+              changeCategory={(c) => {
+                choose(c);
+                if (!selection.framed) set({ source: art(c) });
+                msg("");
+              }}
+              practice={openDrawing}
             >
+              {!localOnly && <StylePicker style={style} choose={chooseStyle} />}
               <button
                 disabled={!localOnly && !selected.model}
                 className="primary"
@@ -456,6 +490,7 @@ function App() {
                 Modo local<small>Practica gratis sin enviar tu foto.</small>
               </span>
             </label>
+            {consent.privacy}
             <details className="advanced">
               <summary>
                 Opciones avanzadas <ChevronDown />
@@ -494,10 +529,31 @@ function App() {
         </main>
       )}
       {modal === "lab" && (
-        <Lab providers={providers} update={update} close={close} />
+        <Lab
+          providers={providers}
+          update={update}
+          close={close}
+          authorize={consent.authorize}
+        />
       )}
+      {consent.dialog}
       {tracing !== undefined ? (
-        <Trace initial={tracing} close={() => setTracing(undefined)} />
+        <Trace
+          initial={tracing}
+          localHint={
+            !online
+              ? "Sin conexión. Puedes practicar en local."
+              : local
+                ? "Desactiva el modo local en Ajustes para usar la IA."
+                : undefined
+          }
+          favorites={favorites}
+          close={() => setTracing(undefined)}
+          create={(c) => {
+            setTracing(undefined);
+            select(c);
+          }}
+        />
       ) : (
         <nav className="bottom-nav" aria-label="Navegación principal">
           <button

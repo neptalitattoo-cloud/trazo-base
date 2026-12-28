@@ -31,6 +31,10 @@ describe("Plantillas de práctica", () => {
     { id: "landscape", sheet: "paisajes", x: 0, y: 0, side: 342 },
     { id: "botanical", sheet: "flores", x: 0, y: 10, side: 341 },
     { id: "skull", sheet: "objetos", x: 0, y: 0, side: 342 },
+    { id: "anime", sheet: "anime", x: 0, y: 0, side: 342 },
+    { id: "couple", sheet: "parejas", x: 0, y: 1, side: 1024 / 3 },
+    { id: "car", sheet: "autos", x: 0, y: 0, side: 342 },
+    { id: "fruit", sheet: "frutas", x: 0, y: 0, side: 342 },
   ])(
     "recorta los nueve pasos de la lámina de $sheet sin perder trazos ni usar sketchSteps",
     async ({ id, sheet, x, y, side }) => {
@@ -46,20 +50,30 @@ describe("Plantillas de práctica", () => {
       original.drawImage(await loadImage("public/" + file), 0, 0);
       // Cada corte debe comenzar en el hueco de papel entre dos dibujos.
       for (const n of [1, 2]) {
-        const row = original.getImageData(0, y + n * side, 1024, 1);
-        const column = original.getImageData(x + n * side, 0, 1, 1024);
-        expect(Math.min(...row.data, ...column.data)).toBeGreaterThan(240);
+        const row = original.getImageData(0, y + Math.floor(n * side), 1024, 1);
+        const column = original.getImageData(
+          x + Math.floor(n * side),
+          0,
+          1,
+          1024,
+        );
+        expect(Math.min(...row.data)).toBeGreaterThan(240);
+        // En Parejas los hombros se unen, con una costura gris clara en x=341 y 682.
+        expect(Math.min(...column.data)).toBeGreaterThan(
+          id === "couple" ? 200 : 240,
+        );
       }
       const result = createCanvas(1024, 1024).getContext("2d");
       result.fillStyle = "white";
       result.fillRect(0, 0, 1024, 1024);
       for (const [i, frame] of frames.entries()) {
         const image = await loadImage(frame);
-        expect(image.width).toBe(side + 8);
+        expect(image.width).toBe(Math.ceil(side) + 8);
         expect(image.height).toBe(image.width);
-        const left = x + (i % 3) * side;
-        const top = y + Math.floor(i / 3) * side;
-        result.drawImage(image, 4, 4, side, side, left, top, side, side);
+        const left = x + Math.floor((i % 3) * side);
+        const top = y + Math.floor(Math.floor(i / 3) * side);
+        const size = Math.ceil(side);
+        result.drawImage(image, 4, 4, size, size, left, top, size, size);
       }
       const pixels = (ctx: typeof original) =>
         Buffer.from(ctx.getImageData(0, 0, 1024, 1024).data);

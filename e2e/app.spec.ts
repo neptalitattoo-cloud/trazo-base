@@ -63,16 +63,20 @@ test("Recorrido local y recuperación de los nueve pasos", async ({
   page,
   isMobile,
 }) => {
-  const cards = page.locator(".card");
-  await expect(cards).toHaveCount(6);
+  const cards = page.locator(".tutorial");
+  await expect(cards).toHaveCount(10);
   await checkFlow(page);
-  await expect(page.locator(".grid .caption")).toHaveText([
+  await expect(page.locator(".tutorial .caption")).toHaveText([
     /^Rostros/,
     /^Partes del cuerpo/,
     /^Animales/,
     /^Paisajes/,
     /^Flores y plantas/,
     /^Objetos/,
+    /^Anime/,
+    /^Parejas/,
+    /^Autos/,
+    /^Frutas y verduras/,
   ]);
   await expect
     .poll(() =>
@@ -83,8 +87,8 @@ test("Recorrido local y recuperación de los nueve pasos", async ({
         ),
     )
     .toBe(true);
-  if (isMobile) await aboveNavigation(page, ".card");
-  await page.getByText("Rostros").click();
+  if (isMobile) await aboveNavigation(page, ".strip .template");
+  await page.getByRole("button", { name: "Rostros", exact: true }).click();
   await checkFlow(page);
   await page.getByText("Foto de ejemplo").click();
   await page.getByText(localLabel).click();
@@ -116,7 +120,9 @@ test("Tienda, cobro de la demo y devolución ante un fallo", async ({
   await expect(page.getByText("Modo pruebas")).toBeVisible();
   await expect(page.locator("dialog .option")).toHaveCount(4);
   await page.getByLabel("Cerrar").click();
-  await page.getByRole("button", { name: /Partes del cuerpo/ }).click();
+  await page
+    .getByRole("button", { name: "Partes del cuerpo", exact: true })
+    .click();
   const create = page.getByText(createLabel);
   await create.click();
   await page.getByText("8 monedas", { exact: false }).first().click();
@@ -174,13 +180,15 @@ test("Recarga sin conexión y genera otro ejemplo", async ({
     );
   });
   await page.reload();
-  await expect(page.getByText("Rostros")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Rostros", exact: true }),
+  ).toBeVisible();
   expect(
     await page.evaluate(async () => (await fetch("./index.html")).text()),
   ).toContain('id="root"');
   await context.setOffline(true);
   await page.reload();
-  await page.getByRole("button", { name: /Paisajes/ }).click();
+  await page.getByRole("button", { name: "Paisajes", exact: true }).click();
   await page.getByText(/Gratis · Tu foto/).waitFor();
   await page.getByText(createLabel).click();
   await expect(
@@ -188,7 +196,7 @@ test("Recarga sin conexión y genera otro ejemplo", async ({
   ).toBeVisible();
 });
 
-test("Las seis láminas quedan en caché y comparten el paso 9 sin conexión", async ({
+test("Las diez láminas quedan en caché y comparten el paso 9 sin conexión", async ({
   page,
   context,
 }) => {
@@ -204,25 +212,31 @@ test("Las seis láminas quedan en caché y comparten el paso 9 sin conexión", a
   });
   expect(cached).toEqual([
     "sheet-animales.webp",
+    "sheet-anime.webp",
+    "sheet-autos.webp",
     "sheet-cuerpo.webp",
     "sheet-flores.webp",
+    "sheet-frutas.webp",
     "sheet-objetos.webp",
     "sheet-paisajes.webp",
+    "sheet-parejas.webp",
     "sheet-rostros.webp",
   ]);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await context.setOffline(true);
   await page.reload();
-  await expect(page.locator(".step-badge")).toHaveText(Array(6).fill("Paso 9"));
+  await expect(page.locator(".step-badge")).toHaveText(
+    Array(10).fill("Paso 9"),
+  );
   const finished = await page.evaluateHandle(() =>
     Array.from(
-      document.querySelectorAll<HTMLImageElement>(".grid .sketch"),
+      document.querySelectorAll<HTMLImageElement>(".tutorial .sketch"),
       (img) => img.src,
     ),
   );
   async function checkDrawings(selector: string) {
     const drawings = page.locator(selector);
-    await expect(drawings).toHaveCount(6);
+    await expect(drawings).toHaveCount(10);
     await expect
       .poll(() =>
         drawings.evaluateAll(
@@ -352,7 +366,7 @@ test("Ajustar foto conserva la referencia en los nueve pasos y la reinicia en ot
   isMobile,
   browserName,
 }) => {
-  await page.getByText("Rostros").click();
+  await page.getByRole("button", { name: "Rostros", exact: true }).click();
   await page.getByText(localLabel).click();
   const adjust = page.getByRole("button", { name: "Ajustar foto" });
   const done = page.getByRole("button", { name: "Listo" });
@@ -418,7 +432,9 @@ test("Ajustar foto conserva la referencia en los nueve pasos y la reinicia en ot
   expect((await alignments(page))[8].x).toBeGreaterThan(last.x);
 
   await page.getByLabel("Cambiar tema").click();
-  await page.getByText("Partes del cuerpo").click();
+  await page
+    .getByRole("button", { name: "Partes del cuerpo", exact: true })
+    .click();
   await page.getByText(localLabel).click();
   await original.click();
   expect(await alignments(page)).toEqual(centered);
@@ -431,7 +447,9 @@ test("El ajuste en Barrido admite pellizco y devuelve el control a la cortina si
 }) => {
   // También probamos el motor de Safari con las dimensiones del teléfono.
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByText("Partes del cuerpo").click();
+  await page
+    .getByRole("button", { name: "Partes del cuerpo", exact: true })
+    .click();
   await page.getByText(localLabel).click();
   await page.getByRole("button", { name: "Barrido" }).click();
   const curtain = page.getByRole("slider", { name: "Barrido de comparación" });
@@ -487,7 +505,7 @@ test("Barrido y Foto original comparan el paso con la foto", async ({
   isMobile,
   browserName,
 }) => {
-  await page.getByText("Rostros").click();
+  await page.getByRole("button", { name: "Rostros", exact: true }).click();
   await page.getByText(localLabel).click();
   await expect(page.getByText("Paso 1 de 9")).toBeVisible();
   await page.getByRole("slider", { name: "Paso" }).press("End");
@@ -572,9 +590,10 @@ test("El servidor recibe el código y la foto sin mostrar datos técnicos en el 
   });
   await saveProxy(page, "codigo-beta");
   await page.reload();
-  await page.getByRole("button", { name: /Rostros/ }).click();
+  await page.getByRole("button", { name: "Rostros", exact: true }).click();
   await expect(page.getByText(/Se enviará tu foto/)).toBeVisible();
   await buyAndGenerate(page);
+  await page.getByText("Permitir y continuar").click();
   await expect(page.getByText("Paso 1 de 9")).toBeVisible();
   await checkFlow(page);
   expect(calls).toHaveLength(1);
@@ -598,7 +617,9 @@ test("Sin proxy la IA sigue en demo local y un error del proxy se explica", asyn
   page.on("request", (req) => {
     if (req.url().startsWith(proxyUrl)) external.push(req.url());
   });
-  await page.getByRole("button", { name: /Partes del cuerpo/ }).click();
+  await page
+    .getByRole("button", { name: "Partes del cuerpo", exact: true })
+    .click();
   await expect(page.getByText(/Prueba en este dispositivo/)).toBeVisible();
   await advanced(page);
   await page
@@ -614,6 +635,7 @@ test("Sin proxy la IA sigue en demo local y un error del proxy se explica", asyn
   await page.getByLabel("Cambiar foto").click();
   await saveProxy(page, "codigo-incorrecto");
   await page.getByText(createLabel).click();
+  await page.getByText("Permitir y continuar").click();
   await expect(page.getByRole("alert")).toContainText("Se devolvió 1 moneda");
   await expect(page.getByRole("alert")).toContainText(
     "Revisa tu acceso en Ajustes",
@@ -645,7 +667,7 @@ test("Ajustes agrupa el servidor y los proveedores y permite practicar siempre e
   await expect(lab).toBeVisible();
   await page.getByRole("button", { name: "Volver", exact: true }).click();
   await page.reload();
-  await page.getByText("Animales").click();
+  await page.getByRole("button", { name: "Animales", exact: true }).click();
   await expect(page.getByText(/Gratis · Tu foto/)).toBeVisible();
   await page.getByText(createLabel).click();
   await expect(page.getByText("Paso 1 de 9")).toBeVisible();
@@ -673,7 +695,7 @@ test("Animales permite encuadrar, volver a ajustar y comparar el mismo JPEG envi
   isMobile,
 }) => {
   await saveProxy(page, "codigo-beta");
-  await page.getByText("Animales").click();
+  await page.getByRole("button", { name: "Animales", exact: true }).click();
   await expect(page.getByRole("button", { name: "Cámara" })).toBeVisible();
   await expect(page.locator("input[capture]")).toHaveAttribute(
     "capture",
@@ -734,6 +756,7 @@ test("Animales permite encuadrar, volver a ajustar y comparar el mismo JPEG envi
       req.url() === proxyUrl + "/api/generate" && req.method() === "POST",
   );
   await buyAndGenerate(page);
+  await page.getByText("Permitir y continuar").click();
   const body = (await sent).postDataJSON();
   expect(body.photo === cropped).toBe(true);
   expect(body.prompt).toContain("Tema: Animales");
@@ -800,7 +823,9 @@ test("Mis dibujos abre proyectos previos sin modificar sus imágenes", async ({
 test("Cámara abre el mismo encuadre y permite cambiar de referencia", async ({
   page,
 }) => {
-  await page.getByText("Partes del cuerpo").click();
+  await page
+    .getByRole("button", { name: "Partes del cuerpo", exact: true })
+    .click();
   const file = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Cámara" }).click();
   const chooser = await file;
@@ -820,7 +845,7 @@ test("Cámara abre el mismo encuadre y permite cambiar de referencia", async ({
   await checkFlow(page);
 });
 
-test("Inicio anima las seis referencias locales y respeta el movimiento reducido", async ({
+test("Inicio anima las diez referencias locales y respeta el movimiento reducido", async ({
   page,
 }) => {
   const requests: string[] = [];
@@ -829,9 +854,9 @@ test("Inicio anima las seis referencias locales y respeta el movimiento reducido
       requests.push(req.url());
   });
   await page.reload();
-  const art = page.locator(".grid .art");
-  await expect(art).toHaveCount(6);
-  await expect(art.locator(".sketch")).toHaveCount(6);
+  const art = page.locator(".tutorial .art");
+  await expect(art).toHaveCount(10);
+  await expect(art.locator(".sketch")).toHaveCount(10);
   await expect
     .poll(() =>
       art.evaluateAll((cards) =>
@@ -843,7 +868,8 @@ test("Inicio anima las seis referencias locales y respeta el movimiento reducido
           const badge = step.getBoundingClientRect();
           return (
             photo.naturalWidth > 800 &&
-            photo.src.endsWith("-photo.webp") &&
+            (photo.src.endsWith("-photo.webp") ||
+              photo.src.includes("/art/ref-")) &&
             thumb.left >= frame.left &&
             thumb.left - frame.left < 14 &&
             frame.bottom - thumb.bottom < 14 &&
@@ -866,7 +892,7 @@ test("Inicio anima las seis referencias locales y respeta el movimiento reducido
     .toBeGreaterThan(2);
   // Comprueba los cambios del dibujo y del número en cada tarjeta.
   await page.evaluate(() => {
-    for (const card of document.querySelectorAll(".grid .art")) {
+    for (const card of document.querySelectorAll(".tutorial .art")) {
       const current = () => card.querySelector("img")!.src;
       const frame = current(),
         step = card.textContent;
@@ -884,12 +910,14 @@ test("Inicio anima las seis referencias locales y respeta el movimiento reducido
       });
     }
   });
-  await expect(page.locator("[data-advanced]")).toHaveCount(6);
+  await expect(page.locator("[data-advanced]")).toHaveCount(10);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(badges).toHaveText(Array(6).fill("Paso 9"));
+  await expect(badges).toHaveText(Array(10).fill("Paso 9"));
   await page.waitForTimeout(2300);
-  await expect(badges).toHaveText(Array(6).fill("Paso 9"));
-  await expect(art.locator('img.sketch[src^="data:image/png"]')).toHaveCount(6);
+  await expect(badges).toHaveText(Array(10).fill("Paso 9"));
+  await expect(art.locator('img.sketch[src^="data:image/png"]')).toHaveCount(
+    10,
+  );
   await checkFlow(page);
   expect(requests).toEqual([]);
 });
@@ -913,7 +941,7 @@ test("La barra inferior deja accesibles Inicio, Galería y Ajustes a 390 px", as
     expect(last.y + last.height).toBeLessThanOrEqual(box.y);
   }
   await visibleWithoutScrolling(".card");
-  await page.getByRole("button", { name: "Rostros" }).click();
+  await page.getByRole("button", { name: "Rostros", exact: true }).click();
   await visibleWithoutScrolling(".tools .secondary");
   await page.getByRole("button", { name: "Encuadrar", exact: true }).click();
   await expect(page.locator("canvas")).toBeVisible();
@@ -923,7 +951,8 @@ test("La barra inferior deja accesibles Inicio, Galería y Ajustes a 390 px", as
   await page.getByRole("button", { name: "Barrido" }).click();
   await visibleWithoutScrolling(".align-photo");
   await navigate(page, "Galería");
-  await visibleWithoutScrolling(".practice-actions button");
+  await checkFlow(page);
+  await aboveNavigation(page, ".practice-actions button");
   await page.getByRole("button", { name: "Mis dibujos" }).click();
   await page.getByRole("button", { name: /Eliminar Rostros/ }).click();
   await page
@@ -932,7 +961,9 @@ test("La barra inferior deja accesibles Inicio, Galería y Ajustes a 390 px", as
     .click();
   await checkFlow(page);
   await page.getByRole("button", { name: "Ir a Inicio" }).click();
-  await expect(page.locator(".hero")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Tutoriales paso a paso" }),
+  ).toBeVisible();
   await navigate(page, "Ajustes");
   await checkWidth(page);
   await page.getByText("Opciones avanzadas").click();
@@ -950,6 +981,15 @@ test("La barra inferior deja accesibles Inicio, Galería y Ajustes a 390 px", as
   await checkWidth(page);
 });
 
+async function drawOnScreen(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "Modo calco" });
+  await expect(
+    dialog.getByRole("heading", { name: "¿Cómo vas a calcar?" }),
+  ).toBeVisible();
+  await checkWidth(page);
+  await dialog.getByRole("button", { name: /Dibujar en pantalla/ }).click();
+}
+
 test("Para practicar permite calcar o seguir los nueve pasos sin subir fotos ni gastar monedas", async ({
   page,
 }) => {
@@ -961,11 +1001,12 @@ test("Para practicar permite calcar o seguir los nueve pasos sin subir fotos ni 
   await expect(
     page.getByRole("button", { name: "Para practicar" }),
   ).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("article")).toHaveCount(6);
+  await expect(page.getByRole("article")).toHaveCount(10);
   const card = page.getByRole("article", { name: "Flores y plantas" });
   const finished = await card.locator(".sketch").getAttribute("src");
   expect(finished).toMatch(/^data:image\/png/);
   await card.getByRole("button", { name: "Calcar" }).click();
+  await drawOnScreen(page);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByAltText("Plantilla para calcar")).toHaveAttribute(
     "src",
@@ -982,6 +1023,7 @@ test("Para practicar permite calcar o seguir los nueve pasos sin subir fotos ni 
   await page.getByRole("button", { name: "Listo" }).click();
   const src = await page.getByAltText("Dibujo del paso 5").getAttribute("src");
   await page.getByRole("button", { name: "Calcar" }).click();
+  await drawOnScreen(page);
   await expect(dialog.getByAltText("Plantilla para calcar")).toHaveAttribute(
     "src",
     src!,
@@ -1013,6 +1055,7 @@ test("Para practicar permite calcar o seguir los nueve pasos sin subir fotos ni 
     .last()
     .getByRole("button", { name: "Calcar" })
     .click();
+  await drawOnScreen(page);
   await expect(dialog.getByAltText("Plantilla para calcar")).toHaveAttribute(
     "src",
     finished!,
@@ -1031,7 +1074,7 @@ test("Mis dibujos muestra dos columnas y permite cancelar o confirmar el borrado
   page,
 }) => {
   for (const name of ["Animales", "Objetos"]) {
-    await page.getByRole("button", { name }).click();
+    await page.getByRole("button", { name, exact: true }).click();
     await page.getByText(localLabel).click();
     await expect(page.getByText("Paso 1 de 9")).toBeVisible();
     await navigate(page, "Inicio");
@@ -1069,6 +1112,7 @@ test("Mis dibujos muestra dos columnas y permite cancelar o confirmar el borrado
   await page.getByLabel("Siguiente").click();
   const src = await page.getByAltText("Dibujo del paso 2").getAttribute("src");
   await page.getByRole("button", { name: "Calcar" }).click();
+  await drawOnScreen(page);
   await expect(page.getByAltText("Plantilla para calcar")).toHaveAttribute(
     "src",
     src!,
@@ -1109,15 +1153,18 @@ test("Modo calco desde Inicio permite mover, graduar, bloquear y volver sin cost
   const button = (name: string) =>
     dialog.getByRole("button", { name, exact: true });
   await expect(page.getByRole("navigation")).toHaveCount(0);
-  await expect(dialog.getByText("Plantillas de práctica")).toBeVisible();
-  await expect(dialog.locator(".card")).toHaveCount(6);
-  await checkFlow(page);
+  await expect(dialog.getByText("Plantillas para calcar")).toBeVisible();
+  await expect(dialog.locator(".template")).toHaveCount(10);
+  await checkWidth(page);
   await button("Fotos").click();
-  await expect(dialog.locator("img[src$='-photo.webp']")).toHaveCount(6);
+  await expect(dialog.locator("img.template-photo")).toHaveCount(10);
   await button("Dibujos").click();
-  const cat = await button("Animales").locator(".sketch").getAttribute("src");
+  const cat = await button("Calcar Animales")
+    .locator(".sketch")
+    .getAttribute("src");
   expect(cat).toMatch(/^data:image\/png/);
-  await button("Animales").click();
+  await button("Calcar Animales").click();
+  await drawOnScreen(page);
   await expect(button("Calco en pantalla")).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -1182,7 +1229,9 @@ test("Modo calco desde Inicio permite mover, graduar, bloquear y volver sin cost
   await button("Volver").click();
   await expect(page.locator("body")).toHaveAttribute("data-wake", "released");
   await expect(page.getByText("0 monedas")).toBeVisible();
-  await expect(page.locator(".hero")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Tutoriales paso a paso" }),
+  ).toBeVisible();
   expect(calls).toEqual([]);
 });
 
@@ -1201,6 +1250,8 @@ test("Modo calco acepta una foto propia y ofrece Calco en pantalla si se deniega
   });
   await page.getByRole("button", { name: "Modo calco" }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /Calca una foto/ }).click();
+  await checkWidth(page);
   await expect(dialog.locator("input[capture]")).toHaveAttribute(
     "capture",
     "environment",
@@ -1208,6 +1259,7 @@ test("Modo calco acepta una foto propia y ofrece Calco en pantalla si se deniega
   const file = page.waitForEvent("filechooser");
   await dialog.getByText("Subir una foto").click();
   await (await file).setFiles(wideImage());
+  await drawOnScreen(page);
   const image = dialog.getByAltText("Plantilla para calcar");
   await expect(image).toHaveAttribute("src", /^blob:/);
   await expect
@@ -1229,10 +1281,11 @@ test("Modo calco acepta una foto propia y ofrece Calco en pantalla si se deniega
   );
   await dialog.getByRole("button", { name: "Usar Calco en pantalla" }).click();
   await dialog.getByText("Cambiar").click();
-  const objects = dialog.getByRole("button", { name: "Objetos" });
+  const objects = dialog.getByRole("button", { name: "Calcar Objetos" });
   const skull = await objects.locator(".sketch").getAttribute("src");
   expect(skull).toMatch(/^data:image\/png/);
   await objects.click();
+  await drawOnScreen(page);
   await expect(image).toHaveAttribute("src", skull!);
   await dialog.getByText("Volver").click();
   await expect(page.getByText("0 monedas")).toBeVisible();
@@ -1278,7 +1331,8 @@ test("Proyector solicita la cámara trasera y detiene todas las pistas al cambia
   });
   await page.getByRole("button", { name: "Modo calco" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Rostros" }).click();
+  await dialog.getByRole("button", { name: "Calcar Rostros" }).click();
+  await drawOnScreen(page);
   const camera = dialog.getByRole("button", { name: "Proyector con cámara" });
   const screen = dialog.getByRole("button", {
     name: "Calco en pantalla",
@@ -1316,9 +1370,329 @@ test("Proyector solicita la cámara trasera y detiene todas las pistas al cambia
   await dialog.getByText("Volver").click();
   await expect(body).toHaveAttribute("data-stopped", "4");
   await page.getByRole("button", { name: "Modo calco" }).click();
-  await dialog.getByRole("button", { name: "Rostros" }).click();
+  await dialog.getByRole("button", { name: "Calcar Rostros" }).click();
+  await drawOnScreen(page);
   await camera.click();
   await screen.click();
   await page.evaluate(() => document.dispatchEvent(new Event("permitir")));
   await expect(body).toHaveAttribute("data-stopped", "6");
+});
+
+test("Ver todo muestra dos columnas de tutoriales animados y permite practicar el ejemplo gratis", async ({
+  page,
+}) => {
+  const section = page.getByRole("region", { name: "Tutoriales paso a paso" });
+  await expect(section.locator(".tutorial")).toHaveCount(10);
+  expect(
+    await section
+      .locator(".strip")
+      .evaluate((el) => el.scrollWidth > el.clientWidth),
+  ).toBe(true);
+  await section.getByRole("button", { name: "Ver todo" }).click();
+  const sheet = page.getByRole("dialog", { name: "Tutoriales paso a paso" });
+  const cards = sheet.locator(".tutorial");
+  await expect(cards).toHaveCount(10);
+  await expect(sheet.getByText("9 pasos", { exact: true })).toHaveCount(10);
+  await expect(cards.locator(".step-badge")).toHaveCount(10);
+  await checkWidth(page);
+  const columns = await cards.evaluateAll(
+    (items) =>
+      new Set(items.map((card) => card.getBoundingClientRect().left)).size,
+  );
+  expect(columns).toBe(2);
+  const firstFrame = await cards.last().locator(".sketch").getAttribute("src");
+  await expect
+    .poll(
+      async () =>
+        (await cards.last().locator(".sketch").getAttribute("src")) !==
+        firstFrame,
+    )
+    .toBe(true);
+  await sheet.getByRole("button", { name: "Frutas y verduras" }).click();
+  await expect(page.locator(".sample img")).toHaveAttribute(
+    "src",
+    /ref-frutas\.webp$/,
+  );
+  await checkWidth(page);
+  await page.getByRole("button", { name: "Ilustración" }).click();
+  const sample = await page.locator(".sample img").getAttribute("src");
+  await page
+    .getByRole("button", { name: /Practicar el ejemplo gratis/ })
+    .click();
+  await page.getByRole("button", { name: "Vista vertical" }).click();
+  await expect(page.locator("figure")).toHaveCount(9);
+  await expect(page.getByAltText("Dibujo del paso 9")).toHaveAttribute(
+    "src",
+    sample!,
+  );
+  await expect(page.getByText("0 monedas")).toBeVisible();
+  await checkWidth(page);
+});
+
+test("El Estudio comparte favoritos con Inicio, filtra los diez temas y se abre desde Galería", async ({
+  page,
+}) => {
+  const section = page.getByRole("region", { name: "Plantillas para calcar" });
+  const dialog = page.getByRole("dialog");
+  await expect(section.locator(".template")).toHaveCount(10);
+  await section.getByRole("button", { name: "Ver todo" }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Estudio de calco" }),
+  ).toBeVisible();
+  const filters = dialog.getByRole("group", { name: "Filtrar plantillas" });
+  const cards = dialog.locator(".template");
+  await expect(filters.getByRole("button")).toHaveCount(12);
+  await filters.getByRole("button", { name: "Favoritos" }).click();
+  await expect(dialog.getByText("Aún no tienes favoritos")).toBeVisible();
+  await checkWidth(page);
+  await dialog.getByRole("button", { name: "Ver plantillas" }).click();
+  await expect(cards).toHaveCount(10);
+  for (const name of [
+    "Rostros",
+    "Animales",
+    "Anime",
+    "Parejas",
+    "Autos",
+    "Frutas y verduras",
+    "Paisajes",
+    "Flores",
+    "Cuerpo",
+    "Objetos",
+  ]) {
+    const chip = filters.getByRole("button", { name, exact: true });
+    await chip.click();
+    await expect(chip).toHaveAttribute("aria-pressed", "true");
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText(
+      name === "Cuerpo" ? "Partes del cuerpo" : name,
+    );
+    await checkWidth(page);
+  }
+  await cards.getByRole("button", { name: "Favorito · Objetos" }).click();
+  await dialog.getByRole("button", { name: "Volver" }).click();
+  await expect(
+    section.getByRole("button", { name: "Favorito · Objetos" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await section.getByRole("button", { name: "Favorito · Anime" }).click();
+  expect(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("trazo.favoritos")!),
+    ),
+  ).toEqual(["skull", "anime"]);
+  await page.reload();
+  await navigate(page, "Galería");
+  await page.getByRole("button", { name: "Estudio de calco" }).click();
+  await filters.getByRole("button", { name: "Favoritos" }).click();
+  await expect(cards).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Favorito · Objetos" }).click();
+  await expect(cards).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Calcar Anime" }).click();
+  await drawOnScreen(page);
+  await checkWidth(page);
+  await dialog.getByRole("button", { name: "Volver" }).click();
+  await expect(page.getByRole("heading", { name: "Galería" })).toBeVisible();
+  await navigate(page, "Inicio");
+  await section.getByRole("button", { name: "Calcar Anime" }).click();
+  await drawOnScreen(page);
+  await checkWidth(page);
+});
+
+test("Calca una foto abre la cámara de captura y deja elegir el proyector sin enviar la foto", async ({
+  page,
+}) => {
+  const posts: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST") posts.push(req.url());
+  });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => {
+          document.body.dataset.camera = "requested";
+          throw Error("Cámara de prueba");
+        },
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Modo calco" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /Calca una foto/ }).click();
+  const file = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: "Cámara", exact: true }).click();
+  const chooser = await file;
+  expect(await chooser.element().getAttribute("capture")).toBe("environment");
+  await chooser.setFiles(wideImage());
+  await expect(dialog.getByText("¿Cómo vas a calcar?")).toBeVisible();
+  await checkWidth(page);
+  expect(await page.locator("body").getAttribute("data-camera")).toBeNull();
+  await dialog.getByRole("button", { name: /Dibujar con cámara/ }).click();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-camera",
+    "requested",
+  );
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await checkWidth(page);
+  await dialog.getByText("Usar Calco en pantalla").click();
+  await expect(dialog.getByAltText("Plantilla para calcar")).toHaveAttribute(
+    "src",
+    /^blob:/,
+  );
+  expect(posts).toEqual([]);
+});
+
+test("Generación con IA aplica los seis estilos al servidor y recupera el último desde Mis dibujos", async ({
+  page,
+}) => {
+  await saveProxy(page, "codigo-beta");
+  const calls: { prompt: string; provider: string }[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url() === proxyUrl + "/api/generate")
+      calls.push(req.postDataJSON());
+  });
+  await page.getByText("0 monedas").click();
+  await page.getByText("8 monedas", { exact: false }).first().click();
+  await page.getByRole("button", { name: "Modo calco" }).click();
+  await page
+    .getByRole("group", { name: "Filtrar plantillas" })
+    .getByText("Autos")
+    .click();
+  await page.getByRole("button", { name: /Generación con IA/ }).click();
+  await expect(page.locator(".sample img")).toHaveAttribute(
+    "src",
+    /ref-autos\.webp$/,
+  );
+  const category = page.getByRole("combobox", { name: "Tema del dibujo" });
+  await category.selectOption({ label: "Parejas" });
+  await expect(page.locator(".sample img")).toHaveAttribute(
+    "src",
+    /ref-parejas\.webp$/,
+  );
+  const styles = [
+    "Lápiz limpio",
+    "Carbón marcado",
+    "Tinta anime",
+    "Línea arquitectónica",
+    "Boceto suave",
+    "Acuarela",
+  ];
+  const picker = page.getByRole("button", { name: /Estilo de dibujo/ });
+  await expect(picker).toContainText("Lápiz limpio");
+  for (const [i, style] of styles.entries()) {
+    await picker.click();
+    const modal = page.getByRole("dialog", { name: "Elige un estilo" });
+    await expect(modal.locator("button[aria-pressed]")).toHaveCount(6);
+    await expect(modal.locator("button[aria-pressed=true]")).toHaveCount(1);
+    await checkWidth(page);
+    await modal.getByRole("button", { name: style, exact: true }).click();
+    await expect(picker).toContainText(style);
+    await checkWidth(page);
+    await page.getByText(createLabel).click();
+    if (i === 0) await page.getByText("Permitir y continuar").click();
+    await expect(page.getByText("Paso 1 de 9")).toBeVisible();
+    expect(calls).toHaveLength(i + 1);
+    expect(calls[i].prompt).toContain(style);
+    expect(calls[i].prompt).toContain("Tema: Parejas");
+    expect(calls[i].provider).toBe("fal");
+    if (i < styles.length - 1) await page.getByLabel("Cambiar foto").click();
+  }
+  await page.reload();
+  await navigate(page, "Galería");
+  await page.getByRole("button", { name: "Mis dibujos" }).click();
+  await expect(page.locator(".saved").first()).toContainText("Acuarela");
+  await page
+    .locator(".saved")
+    .first()
+    .getByRole("button", { name: /Abrir/ })
+    .click();
+  await page.getByLabel("Cambiar foto").click();
+  await expect(picker).toContainText("Acuarela");
+  await checkWidth(page);
+});
+
+test("El consentimiento protege el envío y el saldo, se recuerda y se puede retirar o conceder en Privacidad", async ({
+  page,
+}) => {
+  await saveProxy(page, "codigo-beta");
+  const calls: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST") calls.push(req.postDataJSON().provider);
+  });
+  await advanced(page);
+  await page.getByLabel("Proveedor", { exact: true }).selectOption("1");
+  await page.getByRole("button", { name: "Volver", exact: true }).click();
+  await page.getByRole("button", { name: "Anime", exact: true }).click();
+  await page.locator('input[type="file"]').first().setInputFiles(wideImage());
+  await page.getByText("Continuar").click();
+  await buyAndGenerate(page);
+  const dialog = page.getByRole("dialog", { name: "Tu foto y la IA" });
+  await expect(dialog).toContainText(/fal.ai u OpenAI/);
+  await expect(dialog).toContainText("9 pasos");
+  await checkWidth(page);
+  await dialog.getByText("Ahora no").click();
+  await expect(dialog).toHaveCount(0);
+  expect(calls).toEqual([]);
+  await expect(page.getByText("8 monedas", { exact: true })).toBeVisible();
+  const create = page.getByText(createLabel);
+  await create.click();
+  await dialog.getByText("Permitir y continuar").click();
+  await expect(page.getByText("Paso 1 de 9")).toBeVisible();
+  expect(calls).toEqual(["openai"]);
+  await expect(page.getByText("7 monedas")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Anime", exact: true }).click();
+  await create.click();
+  await expect(page.getByText("Paso 1 de 9")).toBeVisible();
+  expect(calls).toEqual(["openai", "fal"]);
+  await navigate(page, "Ajustes");
+  const permission = page.getByRole("switch", {
+    name: "Procesamiento de fotos con IA",
+  });
+  await expect(permission).toBeChecked();
+  await permission.click();
+  await expect(page.getByRole("dialog")).toContainText("se conservarán");
+  await checkWidth(page);
+  await page.getByText("Cancelar").click();
+  await expect(permission).toBeChecked();
+  await permission.click();
+  await page.getByRole("button", { name: "Retirar permiso" }).click();
+  await expect(permission).not.toBeChecked();
+  await page.reload();
+  await navigate(page, "Galería");
+  await page.getByText("Mis dibujos").click();
+  await expect(page.locator(".saved")).toHaveCount(2);
+  await navigate(page, "Inicio");
+  await page.getByRole("button", { name: "Anime", exact: true }).click();
+  await create.click();
+  await dialog.getByText("Ahora no").click();
+  expect(calls).toHaveLength(2);
+  await navigate(page, "Ajustes");
+  await permission.click();
+  await dialog.getByText("Permitir y continuar").click();
+  await expect(permission).toBeChecked();
+  expect(calls).toHaveLength(2);
+});
+
+test("El laboratorio también espera permiso antes de comparar con un proveedor externo", async ({
+  page,
+}) => {
+  await saveProxy(page, "codigo-beta");
+  await advanced(page);
+  await page.getByText("Comparar modelos (Lab API)").click();
+  const run = page.getByRole("button", {
+    name: "Comparar modelos",
+    exact: true,
+  });
+  const requests: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST") requests.push(req.url());
+  });
+  await run.click();
+  await page.getByText("Ahora no").click();
+  expect(requests).toEqual([]);
+  await run.click();
+  await checkWidth(page);
+  await page.getByText("Permitir y continuar").click();
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+  expect(requests).toEqual([proxyUrl + "/api/generate"]);
+  await checkWidth(page);
 });

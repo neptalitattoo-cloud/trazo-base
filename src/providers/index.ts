@@ -1,5 +1,6 @@
 import { decode, local, splitSheet } from "../engine";
-import type { Category } from "../catalog";
+import { stepsFor, type Category } from "../catalog";
+import { practiceFrames } from "../practice";
 export const models = [
   "gemini-nano-banana-3",
   "gemini-3.1-flash-image",
@@ -28,16 +29,81 @@ export function restoreKeys(saved: unknown): Provider[] {
 }
 export const storeKeys = (ps: Provider[]) =>
   JSON.stringify(Object.fromEntries(ps.map((p) => [p.name, p.key])));
-export function request(photo: string, category: Category, custom = false) {
+export const drawingStyles = [
+  {
+    name: "Lápiz limpio",
+    hint: "Líneas claras y sombras suaves",
+    prompt:
+      "Grafito HB y 2B limpio, líneas claras de grosor variable, rayado visible y sombreado suave que sigue la forma.",
+  },
+  {
+    name: "Carbón marcado",
+    hint: "Sombras intensas y mucho contraste",
+    prompt:
+      "Carboncillo expresivo, trazos anchos y textura de carbón en las marcas, sombras intensas, negros profundos y alto contraste.",
+  },
+  {
+    name: "Tinta anime",
+    hint: "Contornos nítidos y tramas de manga",
+    prompt:
+      "Entintado limpio de anime y manga, contornos negros de grosor variable, tramas de puntos definidas y sombras planas.",
+  },
+  {
+    name: "Línea arquitectónica",
+    hint: "Trazos precisos y perspectiva",
+    prompt:
+      "Estilógrafo técnico preciso, líneas limpias y finas, perspectiva marcada, aristas nítidas y sombreado en rayas paralelas.",
+  },
+  {
+    name: "Boceto suave",
+    hint: "Trazos ligeros y sueltos",
+    prompt:
+      "Trazo suelto, ligero y gestual, líneas de búsqueda superpuestas, composición aireada con contornos abiertos y muy pocas sombras.",
+  },
+  {
+    name: "Acuarela",
+    hint: "Capas de agua y un solo tono",
+    prompt:
+      "Lápiz ligero con aguadas suaves monocromáticas, capas transparentes y bordes delicados. Construye las sombras con agua y pigmento, sin rayado.",
+  },
+] as const;
+export type DrawingStyle = (typeof drawingStyles)[number];
+
+const subjects: Record<string, string> = {
+  portrait:
+    "Conserva las distancias entre los rasgos y la expresión del rostro.",
+  hand: "Construye el volumen anatómico respetando las articulaciones y proporciones visibles.",
+  animal: "Mantén la especie, la postura y las marcas del animal.",
+  landscape:
+    "Respeta el horizonte y separa los planos de profundidad del paisaje.",
+  botanical:
+    "Sigue el crecimiento de tallos, hojas y pétalos, respetando sus solapamientos.",
+  skull:
+    "Construye los volúmenes del objeto a partir de sus ejes y caras visibles.",
+  anime:
+    "Estiliza al personaje como anime, con ojos expresivos, mandíbula sencilla y mechones agrupados, sin cambiar su identidad.",
+  couple:
+    "Incluye a las dos personas desde el primer paso. Respeta las dos identidades, la distancia y la inclinación relativa de sus cabezas.",
+  car: "Conserva la perspectiva del vehículo, la distancia entre ruedas y las elipses de los neumáticos.",
+  fruit:
+    "Respeta el número y la posición de las frutas y verduras, sus volúmenes, tallos y sombras de contacto.",
+};
+
+export function request(
+  photo: string,
+  category: Category,
+  custom = false,
+  style: DrawingStyle = drawingStyles[0],
+) {
   return {
     photo,
     category,
     custom,
-    prompt: `Convierte la foto en una lámina cuadrada con nueve dibujos a lápiz en una cuadrícula invisible de 3 × 3, sobre UN SOLO fondo blanco puro continuo (#FFFFFF) de borde a borde. CERO marcos, bordes, cantos de papel, sombras proyectadas, líneas divisorias, márgenes, números, etiquetas o texto. Nueve celdas iguales; los dibujos flotan sobre el mismo blanco y sus trazos se desvanecen antes de tocar la celda vecina. Tema: ${category.name}. Repite el sujeto con idéntico encuadre, tamaño y posición en las nueve celdas, fiel a la foto en identidad, pose y proporciones. Al superponer cada celda a la foto cuadrada deben coincidir los contornos y las distancias a los bordes, sin recentrar ni cambiar la escala. Si no es un paisaje, omite el fondo de la foto.
+    prompt: `Convierte la foto en una lámina cuadrada con nueve dibujos en una cuadrícula invisible de 3 × 3, sobre UN SOLO fondo blanco puro continuo (#FFFFFF) de borde a borde. CERO marcos, bordes, cantos de papel, sombras proyectadas del papel, líneas divisorias, márgenes, números, etiquetas o texto. Nueve celdas iguales. Los dibujos flotan sobre el mismo blanco y sus trazos se desvanecen antes de tocar la celda vecina. Tema: ${category.name}. ${subjects[category.id]} Repite el sujeto con idéntico encuadre, tamaño y posición en las nueve celdas, fiel a la foto en identidad, pose y proporciones. Al superponer cada celda a la foto cuadrada deben coincidir los contornos y las distancias a los bordes, sin recentrar ni cambiar la escala. Si no es un paisaje, omite el fondo de la foto.
 
-Estilo en las nueve celdas: boceto hecho a mano por un estudiante de dibujo, con grafito HB y 2B. Línea suelta de grosor variable, trazos de búsqueda superpuestos, pequeñas imperfecciones de pulso y rayado visible que sigue la forma. El blanco queda limpio, sin grano ni tono gris.
+Estilo en las nueve celdas: ${style.name}. ${style.prompt} El resultado debe parecer un boceto hecho a mano por un estudiante de dibujo. Mantén el papel blanco y adapta cada indicación de trazo y sombreado a la técnica elegida.
 
-Progresión acumulativa, de izquierda a derecha por filas; cada celda conserva los trazos de la anterior y añade solo un paso. Fila superior: construcción geométrica muy ligera. Fila central: rasgos y contornos a línea, sin sombra. Fila inferior: rayado gradual en pocos grises. El último dibujo sigue siendo un boceto: construcción tenue visible, zonas sin terminar, detalles y texturas sugeridos con pocos trazos, sin difuminado aerografiado ni acabado fotográfico. Pasos: ${category.steps.join(" ")}`,
+Progresión acumulativa, de izquierda a derecha por filas. Cada celda conserva los trazos de la anterior y añade solo un paso. Fila superior: construcción geométrica muy ligera. Fila central: rasgos y contornos a línea, sin sombra. Fila inferior: añade los tonos y texturas propios de ${style.name} de forma gradual. El último dibujo sigue siendo un boceto con detalles sugeridos, sin difuminado aerografiado ni acabado fotográfico. Pasos: ${stepsFor(category, style.name).join(" ")}`,
   };
 }
 type Input = ReturnType<typeof request>;
@@ -194,6 +260,8 @@ export const proxyProvider = (name: string) =>
   name === "fal.ai" ? "fal" : name === "OpenAI Images" ? "openai" : undefined;
 export const usesProxy = (p: Provider, proxy?: Proxy) =>
   Boolean(proxy?.url && !p.key && proxyProvider(p.name));
+export const sendsPhoto = (p: Provider, proxy: Proxy) =>
+  p.name !== "Local" && (!!p.key || usesProxy(p, proxy));
 export const proxyLabel = (via?: string) =>
   via === "openai" ? "IA · OpenAI" : "IA · Nano Banana 3";
 
@@ -265,6 +333,8 @@ export async function generate(
       "local",
       provider.name === "Local" ? "Vista local" : provider.name + " · Demo",
     );
+    if (input.category.reference && !input.custom)
+      return practiceFrames(input.category);
     return local(input.photo, input.category, input.custom);
   }
   note("direct", provider.name);

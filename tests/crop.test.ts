@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { categories, categoryFor, art } from "../src/catalog";
+import { categories, categoryFor, art, illustration } from "../src/catalog";
 import {
   centered,
   exportCrop,
@@ -14,7 +14,7 @@ beforeAll(() => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe("Catálogo", () => {
-  it("ofrece los seis temas en orden y conserva las categorías antiguas al leer", () => {
+  it("ofrece los diez temas en orden y conserva las categorías antiguas al leer", () => {
     expect(categories.map((c) => c.name)).toEqual([
       "Rostros",
       "Partes del cuerpo",
@@ -22,6 +22,10 @@ describe("Catálogo", () => {
       "Paisajes",
       "Flores y plantas",
       "Objetos",
+      "Anime",
+      "Parejas",
+      "Autos",
+      "Frutas y verduras",
     ]);
     expect(
       ["digital", "paper", "hand", "landscape", "botanical", "skull"].map(
@@ -39,8 +43,13 @@ describe("Catálogo", () => {
   it.each(categories)(
     "incluye foto e ilustración locales para $name",
     async (c) => {
-      for (const type of ["photo", "sketch"]) {
-        const file = art(c, type).slice(import.meta.env.BASE_URL.length);
+      const sketch = illustration(c);
+      if (!sketch) {
+        expect(art(c)).toContain("ref-" + c.reference + ".webp");
+        expect(illustration(c, Array(9).fill("paso 9"))).toBe("paso 9");
+      }
+      for (const url of sketch ? [art(c), sketch] : [art(c)]) {
+        const file = url.slice(import.meta.env.BASE_URL.length);
         const img = await loadImage("public/" + file);
         expect(Math.min(img.width, img.height)).toBeGreaterThan(800);
       }

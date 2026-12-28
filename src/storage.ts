@@ -5,6 +5,7 @@ export type Drawing = {
   photo: string;
   frames: string[];
   source: string;
+  style?: string;
 };
 const db = openDB("trazo-base", 1, {
   upgrade(db) {

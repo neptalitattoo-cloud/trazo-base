@@ -35,7 +35,36 @@ export const categories = [
     "Cráneos, tazas y formas cotidianas",
     "Encaja el objeto en una esfera o una caja ligera.|Traza una línea central que siga su inclinación.|Añade las partes más pequeñas con formas simples.|Dibuja los bordes y las curvas que veas.|Une los contornos con trazos cortos y sueltos.|Define las líneas interiores y los detalles principales.|Raya las caras que quedan en sombra.|Cruza el rayado en las zonas más oscuras.|Refuerza algunos bordes y deja las luces en blanco.",
   ],
-].map(([id, name, detail, steps]) => ({
+  [
+    "anime",
+    "Anime",
+    "Personajes y expresiones",
+    "Dibuja un círculo y añade una barbilla corta en forma de V.|Marca el centro de la cara y una línea curva para los ojos.|Sitúa las orejas, el cuello y la inclinación de los hombros.|Divide el pelo en mechones grandes que sigan la forma de la cabeza.|Dibuja los ojos a la misma altura y deja un punto blanco en cada uno.|Afina el flequillo, la nariz, la boca y el cuello de la ropa.|Raya suavemente bajo el pelo y la barbilla para darles sombra.|Oscurece los mechones desde la raíz y deja una franja clara.|Repasa los párpados y los bordes que quieras destacar.",
+    "anime",
+  ],
+  [
+    "couple",
+    "Parejas",
+    "Dos personas en un retrato",
+    "Sitúa las dos cabezas con óvalos y marca hacia dónde se inclina cada una.|Compara la altura de los ojos y señala los hombros de cada persona.|Traza las sonrisas y los rasgos sin perder la distancia entre las caras.|Sigue el borde del pelo y dibuja los cuellos de la ropa.|Añade los pliegues principales y perfila los ojos de ambos rostros.|Agrupa el pelo en mechones y marca dónde se juntan las figuras.|Raya con suavidad las mejillas y la parte bajo cada barbilla.|Oscurece el pelo y los pliegues donde una figura tapa a la otra.|Acentúa las miradas y conserva las luces de las sonrisas.",
+    "parejas",
+  ],
+  [
+    "car",
+    "Autos",
+    "Carrocería y perspectiva",
+    "Encaja el auto en una caja y dibuja otra más baja para el techo.|Marca las ruedas con óvalos y compara la distancia entre sus centros.|Redondea el capó, traza los faros y ajusta la curva del techo.|Perfila los cristales, las puertas y el borde de cada rueda.|Añade los detalles de los faros, los parachoques y las llantas.|Dibuja las ranuras de la parrilla y marca dónde las ruedas tocan el suelo.|Raya los neumáticos sin cubrir el centro de las ruedas.|Sombrea los cristales y la parte baja de la carrocería.|Refuerza la sombra bajo el auto y deja brillos en el metal.",
+    "autos",
+  ],
+  [
+    "fruit",
+    "Frutas y verduras",
+    "Formas redondas y bodegones",
+    "Rodea el conjunto con líneas suaves y sitúa cada pieza con un óvalo.|Marca el apoyo en la mesa y compara la altura de las piezas.|Sigue las curvas de cada fruta o verdura y sitúa los tallos.|Repasa los bordes de las piezas que quedan delante.|Perfila los huecos entre las piezas y los puntos en que se tocan.|Traza curvas suaves que rodeen cada forma para darle volumen.|Raya el lado opuesto a la luz con trazos ligeros.|Oscurece los huecos y extiende las sombras sobre la mesa.|Refuerza las zonas más oscuras y reserva un pequeño brillo en cada pieza.",
+    "frutas",
+  ],
+].map(([id, name, detail, steps, reference]) => ({
+  reference,
   id,
   name,
   detail,
@@ -49,10 +78,25 @@ export function categoryFor(id: string) {
   return categories.find((c) => c.id === current) ?? categories[0];
 }
 
-export const art = (c: Category, type = "photo") =>
-  import.meta.env.BASE_URL +
-  "art/" +
-  (c.id === "portrait" ? "paper" : c.id) +
-  "-" +
-  type +
+const artBase = import.meta.env.BASE_URL + "art/";
+const legacyName = (c: Category) => (c.id === "portrait" ? "paper" : c.id);
+
+export const art = (c: Category) =>
+  artBase +
+  (c.reference ? "ref-" + c.reference : legacyName(c) + "-photo") +
   ".webp";
+
+// Los temas nuevos usan el último paso de su lámina como ilustración.
+export const illustration = (c: Category, frames?: string[] | null) =>
+  c.reference ? frames?.[8] : artBase + legacyName(c) + "-sketch.webp";
+
+// La fase final de acuarela se construye por capas de agua, sin rayado a lápiz.
+export function stepsFor(c: Category, style?: string) {
+  if (style !== "Acuarela") return c.steps;
+  return [
+    ...c.steps.slice(0, 6),
+    "Mezcla un poco de pintura con mucha agua y cubre las sombras más claras.",
+    "Deja secar el papel y añade otra capa del mismo color en las zonas oscuras.",
+    "Con el pincel casi seco, acentúa algunos bordes y deja las luces en blanco.",
+  ];
+}

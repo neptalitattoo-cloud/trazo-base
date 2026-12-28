@@ -20,7 +20,7 @@ import {
   ZoomIn,
   Copy,
 } from "lucide-react";
-import { categoryFor } from "./catalog";
+import { categoryFor, stepsFor } from "./catalog";
 import { centered, transformReference, type Crop } from "./crop";
 import { usePhotoGestures } from "./usePhotoGestures";
 import type { Drawing } from "./storage";
@@ -40,7 +40,12 @@ export function Modal({
     ref.current?.showModal();
   }, []);
   return (
-    <dialog ref={ref} className={wide ? "wide" : ""} onCancel={close}>
+    <dialog
+      ref={ref}
+      aria-label={title}
+      className={wide ? "wide" : ""}
+      onCancel={close}
+    >
       <div className="row">
         <h2>{title}</h2>
         <button aria-label="Cerrar" onClick={close}>
@@ -268,7 +273,7 @@ export function Viewer({
   const zoom = Math.round(alignment.zoom * 100);
   const held = useRef(false),
     pressedAt = useRef(0);
-  const cat = categoryFor(d.cat);
+  const tips = stepsFor(categoryFor(d.cat), d.style);
   const choose = (m: CompareMode) => setMode(mode === m ? "none" : m);
   return (
     <div className={"viewer" + (vertical ? " vertical" : "")}>
@@ -403,7 +408,7 @@ export function Viewer({
                 {vertical && <strong>Paso {i + 1} de 9 · </strong>}
                 {adjusting
                   ? "Arrastra la foto para moverla. Pellizca para cambiar el tamaño."
-                  : cat.steps[i]}
+                  : tips[i]}
               </figcaption>
               <Sheet
                 frame={f}

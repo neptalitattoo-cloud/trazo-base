@@ -1,9 +1,16 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { createCanvas, Image, loadImage } from "@napi-rs/canvas";
 import { charge, estimate, simulated, packs } from "../src/billing";
-import { categories } from "../src/catalog";
+import { categories, categoryFor, stepsFor } from "../src/catalog";
 import { pencil, splitSheet } from "../src/engine";
-import { generate, defaults, request, restoreKeys } from "../src/providers";
+import {
+  generate,
+  defaults,
+  request,
+  restoreKeys,
+  drawingStyles,
+  sendsPhoto,
+} from "../src/providers";
 beforeAll(() => {
   vi.stubGlobal("document", { createElement: () => createCanvas(1, 1) });
   vi.stubGlobal("Image", Image);
@@ -103,7 +110,7 @@ describe("Contratos HTTP con respuestas simuladas", () => {
       const canvas = createCanvas(90, 90);
       const photo = canvas.toDataURL("image/jpeg");
       const data = photo.split(",")[1];
-      const input = request(photo, categories[1]);
+      const input = request(photo, categories[1], true, drawingStyles[5]);
       const gemini = p.name === "Google Gemini",
         openai = p.name === "OpenAI Images";
       const mock = vi.mocked(fetch);
@@ -282,5 +289,60 @@ describe("Progresión del dibujo", () => {
         sheet.getImageData(360, 0, 360, 720).data.every((v) => v > 250),
       ).toBe(true);
     }
+  });
+});
+
+describe("Estilos y temas de generación", () => {
+  it("distingue las solicitudes con envío de las demos y el modo local", () => {
+    const proxy = { url: "https://ejemplo.invalid", access: "" };
+    for (const provider of defaults) {
+      expect(sendsPhoto(provider, { url: "", access: "" })).toBe(false);
+      expect(sendsPhoto(provider, proxy)).toBe(
+        ["fal.ai", "OpenAI Images"].includes(provider.name),
+      );
+      expect(sendsPhoto({ ...provider, key: "prueba" }, proxy)).toBe(
+        provider.name !== "Local",
+      );
+    }
+  });
+  it("las instrucciones de acuarela del visor y del prompt coinciden", () => {
+    for (const c of categories) {
+      const steps = stepsFor(c, "Acuarela");
+      expect(steps).toHaveLength(9);
+      expect(steps.slice(0, 6)).toEqual(c.steps.slice(0, 6));
+      expect(steps[6]).toContain("agua");
+      expect(request("", c, true, drawingStyles[5]).prompt).toContain(
+        steps.join(" "),
+      );
+    }
+  });
+  it("usa lápiz limpio por defecto y ofrece seis estilos distintos", () => {
+    const input = request("foto", categories[0]);
+    expect(input.prompt).toContain("Lápiz limpio");
+    expect(new Set(drawingStyles.map((style) => style.name)).size).toBe(6);
+    expect(new Set(drawingStyles.map((style) => style.prompt)).size).toBe(6);
+  });
+  it.each(drawingStyles)(
+    "aplica $name a las nueve celdas de cada categoría",
+    (style) => {
+      for (const c of categories) {
+        const { prompt } = request("foto", c, true, style);
+        expect(prompt).toContain("3 × 3");
+        expect(prompt).toContain(style.name);
+        expect(prompt).toContain(style.prompt);
+        expect(prompt).not.toContain("undefined");
+        expect(prompt.length).toBeLessThanOrEqual(6000);
+        for (const other of drawingStyles)
+          if (style !== other) expect(prompt).not.toContain(other.prompt);
+      }
+    },
+  );
+  it.each([
+    ["anime", "ojos expresivos"],
+    ["couple", "las dos personas"],
+    ["car", "elipses de los neumáticos"],
+    ["fruit", "frutas y verduras"],
+  ])("describe las proporciones de %s en el prompt", (id, instruction) => {
+    expect(request("", categoryFor(id)).prompt).toContain(instruction);
   });
 });

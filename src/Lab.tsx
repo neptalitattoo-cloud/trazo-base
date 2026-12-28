@@ -8,6 +8,7 @@ import {
   storeKeys,
   readProxy,
   usesProxy,
+  sendsPhoto,
   type Outcome,
   type Provider,
 } from "./providers";
@@ -25,10 +26,12 @@ export function Lab({
   providers,
   update,
   close,
+  authorize,
 }: {
   providers: Provider[];
   update: (p: Provider[]) => void;
   close: () => void;
+  authorize: (proceed: () => void) => void;
 }) {
   const [remember, keep] = useState(!!localStorage.getItem(storageKey)),
     [selected, select] = useState([0, 3]),
@@ -137,7 +140,11 @@ export function Lab({
                   rate <= 0 ||
                   selected.some((i) => !providers[i].model)
                 }
-                onClick={run}
+                onClick={() => {
+                  if (selected.some((i) => sendsPhoto(providers[i], proxy)))
+                    authorize(run);
+                  else void run();
+                }}
               >
                 {busy ? "Generando…" : "Comparar modelos"}
               </button>
