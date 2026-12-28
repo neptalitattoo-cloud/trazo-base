@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { categories, categoryFor, art } from "../src/catalog";
-import { centered, exportCrop, transformCrop } from "../src/crop";
+import {
+  centered,
+  exportCrop,
+  transformCrop,
+  transformReference,
+} from "../src/crop";
 
 beforeAll(() => {
   vi.stubGlobal("document", { createElement: () => createCanvas(1, 1) });
@@ -41,6 +46,45 @@ describe("Catálogo", () => {
       }
     },
   );
+});
+
+describe("Ajuste de la referencia sobre el dibujo", () => {
+  it("permite reducir y ampliar sin cambiar los límites del encuadre", () => {
+    expect(transformReference(centered, 0.2)).toEqual({
+      x: 0,
+      y: 0,
+      zoom: 0.5,
+    });
+    expect(transformReference(centered, 4)).toEqual({ x: 0, y: 0, zoom: 2 });
+    expect(transformReference(centered, 1)).toEqual(centered);
+  });
+  it("desplaza la misma distancia con cualquier zoom, incluso al reducir", () => {
+    const delta = { x: 0.18, y: -0.07 };
+    for (const zoom of [0.5, 1, 2]) {
+      const start = transformReference(centered, zoom);
+      expect(transformReference(start, zoom, centered, delta)).toEqual({
+        ...delta,
+        zoom,
+      });
+    }
+  });
+  it("sigue el punto entre los dedos al pellizcar y limita la escala antes de mover", () => {
+    const photo = { x: 0.1, y: -0.1, zoom: 1.5 };
+    const from = { x: 0.25, y: 0.05 };
+    const to = { x: 0.2, y: 0.15 };
+    const moved = transformReference(photo, 3, from, to);
+    expect(moved.zoom).toBe(2);
+    expect(moved.x).toBeCloseTo(0);
+    expect(moved.y).toBeCloseTo(-0.05);
+    const back = transformReference(moved, photo.zoom, to, from);
+    expect(back.x).toBeCloseTo(photo.x);
+    expect(back.y).toBeCloseTo(photo.y);
+  });
+  it("impide perder la foto fuera del marco en un arrastre largo", () => {
+    const moved = transformReference(centered, 0.5, centered, { x: -8, y: 2 });
+    expect(moved.x + moved.zoom / 2).toBeGreaterThan(-0.5);
+    expect(moved.y - moved.zoom / 2).toBeLessThan(0.5);
+  });
 });
 
 describe("Encuadre cuadrado", () => {

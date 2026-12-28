@@ -216,10 +216,19 @@ describe("Proveedores", () => {
       provider: "openai",
     });
   });
-  it("usa OpenAI como respaldo si fal.ai falla o no tiene clave", async () => {
-    mock.mockResolvedValueOnce(Response.json({ detail: "caído" }, { status: 503 }));
+  it.each([429, 503])("usa OpenAI como respaldo si fal.ai responde %i", async (status) => {
+    mock.mockResolvedValueOnce(Response.json({ detail: "no disponible" }, { status }));
     openaiOk();
-    expect(await (await ok()).json()).toMatchObject({ provider: "openai", fallback: true });
+    expect(await (await ok()).json()).toMatchObject({
+      provider: "openai", model: "gpt-image-2.6-flare", fallback: true,
+    });
+    expect(mock.mock.calls.map(([url]) => url)).toEqual([
+      "https://fal.run/google/nano-banana-3/edit",
+      "https://api.openai.com/v1/images/edits",
+    ]);
+    expect(mock.mock.calls[1][1].body.get("quality")).toBe("medium");
+  });
+  it("usa OpenAI como respaldo si fal.ai no tiene clave", async () => {
     openaiOk();
     const noFal = await post({ photo: jpeg, prompt: "x" }, {}, { OPENAI_API_KEY: "clave-openai-prueba" });
     expect(await noFal.json()).toMatchObject({ provider: "openai", fallback: true });

@@ -78,8 +78,9 @@ function ProxySettings({
     <fieldset className="proxy">
       <h3>Servidor de IA</h3>
       <p>
-        El proxy usa Nano Banana 3 por defecto. Si introduces una clave en el
-        laboratorio, tendrá prioridad.
+        El servidor usa Nano Banana 3 de fal.ai. Ante fallos o límites de
+        solicitudes, recurre automáticamente a OpenAI si está configurado.
+        La clave que indiques en el laboratorio tiene prioridad.
       </p>
       <label>
         URL del servidor
@@ -495,7 +496,11 @@ function App() {
             >
               {providers.slice(0, 3).map((a, i) => (
                 <option value={i} key={a.name}>
-                  {a.name}
+                  {a.name === "fal.ai"
+                    ? "fal.ai · Nano Banana 3 (principal)"
+                    : a.name === "OpenAI Images"
+                      ? "OpenAI (respaldo opcional)"
+                      : a.name}
                 </option>
               ))}
             </select>

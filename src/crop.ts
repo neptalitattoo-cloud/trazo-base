@@ -9,6 +9,30 @@ export const photoSize = 900;
 const clamp = (v: number, min: number, max: number) =>
   Math.min(max, Math.max(min, v));
 
+// Mantiene el mismo punto de la foto bajo el centro del gesto en ambos editores.
+function anchored(crop: Crop, zoom: number, from: Point, to: Point): Crop {
+  const ratio = zoom / crop.zoom;
+  return {
+    zoom,
+    x: to.x + (crop.x - from.x) * ratio,
+    y: to.y + (crop.y - from.y) * ratio,
+  };
+}
+
+// Al comparar sí se puede reducir la foto y dejar márgenes. Mantén al menos
+// una franja del 10 % del marco a la vista para poder recuperarla.
+export function transformReference(
+  crop: Crop,
+  scale: number,
+  from: Point = centered,
+  to: Point = from,
+): Crop {
+  const zoom = clamp(scale, 0.5, 2);
+  const { x, y } = anchored(crop, zoom, from, to);
+  const limit = (1 + zoom) / 2 - 0.1;
+  return { zoom, x: clamp(x, -limit, limit), y: clamp(y, -limit, limit) };
+}
+
 export function transformCrop(
   image: Size,
   crop: Crop,
@@ -18,15 +42,11 @@ export function transformCrop(
 ): Crop {
   const zoom = clamp(scale, 1, maxZoom);
   const side = Math.min(image.width, image.height) / zoom;
-  // El punto de la foto bajo los dedos sigue al centro del gesto.
+  const next = anchored(crop, zoom, from, to);
   function offset(axis: "x" | "y", length: number) {
     const limit = (length / side - 1) / 2;
     if (limit === 0) return 0;
-    return clamp(
-      to[axis] + ((crop[axis] - from[axis]) * zoom) / crop.zoom,
-      -limit,
-      limit,
-    );
+    return clamp(next[axis], -limit, limit);
   }
   return { zoom, x: offset("x", image.width), y: offset("y", image.height) };
 }

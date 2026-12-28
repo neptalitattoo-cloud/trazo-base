@@ -3,7 +3,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type PointerEvent,
   type ReactNode,
 } from "react";
 import {
@@ -24,9 +23,9 @@ import {
   photoSize,
   transformCrop,
   type Crop,
-  type Point,
 } from "./crop";
 import { decode, normalize } from "./engine";
+import { usePhotoGestures } from "./usePhotoGestures";
 
 type Frame = { photo: string; crop: Crop };
 // El archivo original solo vive durante la sesión. La biblioteca recibe el recorte.
@@ -36,14 +35,6 @@ export type Selection =
 export async function activePhoto(selection: Selection) {
   if (selection.framed) return selection.framed.photo;
   return normalize(selection.source);
-}
-
-function gesture(points: Map<number, Point>) {
-  const [a, b = a] = points.values();
-  return {
-    center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-    distance: Math.hypot(a.x - b.x, a.y - b.y),
-  };
 }
 
 function CropEditor({
@@ -60,38 +51,14 @@ function CropEditor({
   const zoomId = useId();
   const [crop, setCrop] = useState(initial);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const points = useRef(new Map<number, Point>()).current;
+  const gestures = usePhotoGestures(setCrop, (prev, scale, from, to) =>
+    transformCrop(image, prev, scale, from, to),
+  );
 
   useLayoutEffect(() => {
     paintCrop(canvas.current!, image, crop);
   }, [crop, image]);
 
-  function point(e: PointerEvent<HTMLCanvasElement>) {
-    const box = e.currentTarget.getBoundingClientRect();
-    return {
-      x: (e.clientX - box.left) / box.width - 0.5,
-      y: (e.clientY - box.top) / box.height - 0.5,
-    };
-  }
-  function move(e: PointerEvent<HTMLCanvasElement>) {
-    if (!points.has(e.pointerId)) return;
-    const before = gesture(points);
-    points.set(e.pointerId, point(e));
-    const after = gesture(points);
-    const scale = before.distance ? after.distance / before.distance : 1;
-    setCrop((prev) =>
-      transformCrop(
-        image,
-        prev,
-        prev.zoom * scale,
-        before.center,
-        after.center,
-      ),
-    );
-  }
-  function end(e: PointerEvent<HTMLCanvasElement>) {
-    points.delete(e.pointerId);
-  }
   return (
     <div className="setup editor">
       <div className="crop-area">
@@ -101,15 +68,7 @@ function CropEditor({
           height={photoSize}
           tabIndex={0}
           aria-label="Encuadre de la foto"
-          onPointerDown={(e) => {
-            if (e.button !== 0 || points.size >= 2) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            points.set(e.pointerId, point(e));
-          }}
-          onPointerMove={move}
-          onPointerUp={end}
-          onPointerCancel={end}
-          onLostPointerCapture={end}
+          {...gestures}
           onKeyDown={(e) => {
             const x =
               e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;

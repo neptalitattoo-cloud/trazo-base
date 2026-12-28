@@ -2,7 +2,9 @@ import {
   useEffect,
   useRef,
   useState,
+  type Dispatch,
   type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
   type ReactNode,
 } from "react";
 import {
@@ -12,8 +14,14 @@ import {
   GalleryVerticalEnd,
   Columns2,
   ImageIcon,
+  Move,
+  Check,
+  RotateCcw,
+  ZoomIn,
 } from "lucide-react";
 import { categoryFor } from "./catalog";
+import { centered, transformReference, type Crop } from "./crop";
+import { usePhotoGestures } from "./usePhotoGestures";
 import type { Drawing } from "./storage";
 export function Modal({
   title,
@@ -80,61 +88,124 @@ export function Slider({
   );
 }
 type CompareMode = "none" | "wipe" | "overlay";
+type SetAlignment = Dispatch<SetStateAction<Crop>>;
+
+function PhotoDrag({ update }: { update: SetAlignment }) {
+  const gestures = usePhotoGestures(update, transformReference);
+  return (
+    <div
+      className="photo-drag"
+      role="group"
+      tabIndex={0}
+      aria-label="Mover la foto con las flechas del teclado"
+      {...gestures}
+      onKeyDown={(e) => {
+        const x = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+        const y = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+        if (!x && !y) return;
+        e.preventDefault();
+        const unit = (e.shiftKey ? 10 : 1) / e.currentTarget.clientWidth;
+        update((prev) =>
+          transformReference(prev, prev.zoom, centered, {
+            x: x * unit,
+            y: y * unit,
+          }),
+        );
+      }}
+    />
+  );
+}
+
 function Sheet({
   frame,
   photo,
   step,
   mode,
   opacity,
-  peek,
+  alignment,
+  setAlignment,
   pos,
   setPos,
 }: {
   frame: string;
   photo: string;
   step: number;
-  mode: CompareMode;
+  mode: CompareMode | "adjust" | "peek";
   opacity: number;
-  peek: boolean;
+  alignment: Crop;
+  setAlignment: SetAlignment;
   pos: number;
   setPos: (n: number) => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const drag = useRef(false);
+  const { x, y, zoom } = alignment;
+  const wipe = mode === "wipe";
+  const touchStart = useRef<number | null>(null);
   function move(e: ReactPointerEvent<HTMLDivElement>) {
-    const box = ref.current!.getBoundingClientRect();
+    if (
+      !wipe ||
+      !e.isPrimary ||
+      !e.currentTarget.hasPointerCapture(e.pointerId)
+    )
+      return;
+    // Un desplazamiento vertical de la página no debe recolocar la cortina.
+    if (touchStart.current !== null) {
+      if (
+        e.type !== "pointerup" &&
+        Math.abs(e.clientX - touchStart.current) < 5
+      )
+        return;
+      touchStart.current = null;
+    }
+    const box = e.currentTarget.getBoundingClientRect();
     setPos(
       Math.round(
         Math.min(100, Math.max(0, ((e.clientX - box.left) / box.width) * 100)),
       ),
     );
   }
-  const wipe = mode === "wipe" && !peek;
   return (
     <div
-      ref={ref}
-      className={"sheet" + (wipe ? " wiping" : "")}
+      className={
+        "sheet" + (wipe ? " wiping" : mode === "adjust" ? " adjusting" : "")
+      }
       onPointerDown={(e) => {
-        if (!wipe) return;
-        drag.current = true;
+        if (!wipe || !e.isPrimary || e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
+        touchStart.current = e.pointerType === "touch" ? e.clientX : null;
         move(e);
       }}
-      onPointerMove={(e) => {
-        if (wipe && drag.current) move(e);
-      }}
-      onPointerUp={() => (drag.current = false)}
-      onPointerCancel={() => (drag.current = false)}
+      onPointerMove={move}
+      onPointerUp={move}
     >
       <img src={frame} alt={"Dibujo del paso " + step} />
-      {wipe && (
-        <>
+      {mode !== "none" && (
+        // La cortina recorta el marco fijo, no la imagen que se mueve dentro.
+        <div
+          className="overlay"
+          style={{
+            clipPath: wipe ? `inset(0 ${100 - pos}% 0 0)` : undefined,
+            background: wipe || mode === "peek" ? "white" : undefined,
+          }}
+        >
           <img
-            className="overlay"
-            style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}
+            style={{
+              opacity:
+                mode === "adjust"
+                  ? 0.4
+                  : mode === "overlay"
+                    ? opacity / 100
+                    : 1,
+              transform: `translate(${x * 100}%, ${y * 100}%) scale(${zoom})`,
+            }}
             src={photo}
             alt="Foto original"
+            draggable={false}
           />
+        </div>
+      )}
+      {mode === "adjust" && <PhotoDrag update={setAlignment} />}
+      {wipe && (
+        <>
           <div
             className="wipe"
             style={{ left: pos + "%" }}
@@ -173,14 +244,6 @@ function Sheet({
           </span>
         </>
       )}
-      {(peek || mode === "overlay") && (
-        <img
-          className="overlay"
-          style={{ opacity: peek ? 1 : opacity / 100 }}
-          src={photo}
-          alt="Foto original"
-        />
-      )}
     </div>
   );
 }
@@ -190,95 +253,150 @@ export function Viewer({ drawing: d }: { drawing: Drawing }) {
     [mode, setMode] = useState<CompareMode>("none"),
     [opacity, adjust] = useState(50),
     [peek, setPeek] = useState(false),
-    [pos, setPos] = useState(50);
+    [pos, setPos] = useState(50),
+    [adjusting, setAdjusting] = useState(false),
+    [alignment, setAlignment] = useState(centered);
+  // Al ajustar se trabaja en un paso y al terminar se recupera la vista anterior.
+  const vertical = scroll && !adjusting;
+  const zoom = Math.round(alignment.zoom * 100);
   const held = useRef(false),
     pressedAt = useRef(0);
   const cat = categoryFor(d.cat);
   const choose = (m: CompareMode) => setMode(mode === m ? "none" : m);
   return (
-    <div className={"viewer" + (scroll ? " vertical" : "")}>
-      <h1>Dibuja paso a paso</h1>
-      <div className="comparison">
-        <div className="actions compare">
-          <button aria-pressed={scroll} onClick={() => toggle(!scroll)}>
-            <GalleryVerticalEnd />
-            Vista vertical
-          </button>
-          <button aria-pressed={mode === "wipe"} onClick={() => choose("wipe")}>
-            <Columns2 />
-            Barrido
-          </button>
-          <button
-            aria-pressed={mode === "overlay" || peek}
-            className="hold"
-            title="Mantén pulsado para ver la foto completa"
-            onPointerDown={(e) => {
-              if (e.button !== 0) return;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              held.current = true;
-              pressedAt.current = e.timeStamp;
-              setPeek(true);
-            }}
-            onPointerUp={(e) => {
-              if (!held.current) return;
-              held.current = false;
-              setPeek(false);
-              // Pulsación corta: activa o desactiva la foto superpuesta.
-              // Mantener pulsado: solo muestra la foto mientras se presiona.
-              if (e.timeStamp - pressedAt.current < 400) choose("overlay");
-            }}
-            onPointerCancel={() => {
-              held.current = false;
-              setPeek(false);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === " " || e.key === "Enter") {
-                e.preventDefault();
-                if (!e.repeat) choose("overlay");
-              }
-            }}
-            onContextMenu={(e) => e.preventDefault()}
-          >
-            <ImageIcon />
-            Foto original
-          </button>
-        </div>
-        {mode === "overlay" && !peek && (
-          <label className="row opacity">
-            Opacidad de la foto
+    <div className={"viewer" + (vertical ? " vertical" : "")}>
+      <h1>{adjusting ? "Ajustar foto" : "Dibuja paso a paso"}</h1>
+      {adjusting ? (
+        <div
+          className="comparison alignment"
+          role="group"
+          aria-label="Ajustar foto"
+        >
+          <label className="row">
+            <ZoomIn />
+            Zoom
             <input
               type="range"
-              min="0"
-              max="100"
-              value={opacity}
-              onChange={(e) => adjust(+e.target.value)}
+              aria-label="Zoom"
+              aria-valuetext={zoom + " %"}
+              min="50"
+              max="200"
+              value={zoom}
+              onChange={(e) =>
+                setAlignment(
+                  transformReference(alignment, +e.target.value / 100),
+                )
+              }
             />
-            {opacity}%
+            <strong>{zoom}%</strong>
           </label>
-        )}
-        {mode === "wipe" && !peek && (
-          <p className="hint">
-            Arrastra la línea sobre el dibujo para comparar con la foto
-            original.
-          </p>
-        )}
-      </div>
-      {!scroll && <Slider step={step} set={set} />}
+          <div className="row">
+            <button
+              title="Volver al centro y al 100 %"
+              onClick={() => setAlignment(centered)}
+            >
+              <RotateCcw /> Centrar
+            </button>
+            <button className="primary" onClick={() => setAdjusting(false)}>
+              <Check /> Listo
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="comparison">
+          <div className="actions compare">
+            <button aria-pressed={scroll} onClick={() => toggle(!scroll)}>
+              <GalleryVerticalEnd />
+              Vista vertical
+            </button>
+            <button
+              aria-pressed={mode === "wipe"}
+              onClick={() => choose("wipe")}
+            >
+              <Columns2 />
+              Barrido
+            </button>
+            <button
+              aria-pressed={mode === "overlay" || peek}
+              className="hold"
+              title="Mantén pulsado para ver la foto completa"
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                held.current = true;
+                pressedAt.current = e.timeStamp;
+                setPeek(true);
+              }}
+              onPointerUp={(e) => {
+                if (!held.current) return;
+                held.current = false;
+                setPeek(false);
+                // Pulsación corta: activa o desactiva la foto superpuesta.
+                // Mantener pulsado: solo muestra la foto mientras se presiona.
+                if (e.timeStamp - pressedAt.current < 400) choose("overlay");
+              }}
+              onPointerCancel={() => {
+                held.current = false;
+                setPeek(false);
+              }}
+              onClick={(e) => {
+                // El teclado y los lectores de pantalla activan un clic sin puntero.
+                if (e.detail === 0) choose("overlay");
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <ImageIcon />
+              Foto original
+            </button>
+          </div>
+          {mode !== "none" && (
+            <div className="row compare-tools">
+              {mode === "overlay" ? (
+                <label className="opacity">
+                  Opacidad
+                  <input
+                    type="range"
+                    aria-label="Opacidad de la foto"
+                    min="0"
+                    max="100"
+                    value={opacity}
+                    onChange={(e) => adjust(+e.target.value)}
+                  />
+                  {opacity}%
+                </label>
+              ) : (
+                <p className="hint">Arrastra la línea para comparar.</p>
+              )}
+              <button
+                className="align-photo"
+                disabled={peek}
+                onClick={() => setAdjusting(true)}
+              >
+                <Move /> Ajustar foto
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {!vertical && <Slider step={step} set={set} />}
       {d.frames.map(
         (f, i) =>
-          (scroll || step === i + 1) && (
+          (vertical || step === i + 1) && (
             <figure key={i}>
               <figcaption>
-                {scroll && <strong>Paso {i + 1} de 9 · </strong>}
-                {cat.steps[i]}
+                {vertical && <strong>Paso {i + 1} de 9 · </strong>}
+                {adjusting
+                  ? "Arrastra la foto para moverla. Pellizca para cambiar el tamaño."
+                  : cat.steps[i]}
               </figcaption>
               <Sheet
                 frame={f}
                 photo={d.photo}
                 step={i + 1}
-                mode={mode}
+                mode={adjusting ? "adjust" : peek ? "peek" : mode}
                 opacity={opacity}
-                peek={peek}
+                alignment={alignment}
+                setAlignment={setAlignment}
                 pos={pos}
                 setPos={setPos}
               />

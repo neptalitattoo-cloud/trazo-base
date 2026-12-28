@@ -563,6 +563,7 @@ button[aria-pressed="true"] {
 }
 .viewer {
   display: grid;
+  width: 100%;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   grid-template-areas:
     "heading heading"
@@ -628,23 +629,78 @@ figcaption {
   grid-area: sheet;
   border: 1px solid var(--line);
   align-self: center;
-  max-width: min(100%, max(380px, 61vh));
+  min-width: 0;
+  max-width: max(380px, 61vh);
+  aspect-ratio: 1;
   margin: 0 auto;
 }
-.overlay {
+.sheet img,
+.overlay,
+.photo-drag {
   position: absolute;
   inset: 0;
+}
+.sheet img {
+  height: 100%;
+  pointer-events: none;
+}
+.actions.compare {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .actions.compare button {
   flex-direction: column;
   gap: 6px;
   min-height: 74px;
-  white-space: nowrap;
+  min-width: 0;
   font-size: 14px;
   padding: 8px 4px;
 }
 .opacity {
+  min-width: 0;
+  flex: 1;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.compare-tools {
   font-size: 14px;
+}
+.align-photo {
+  flex: none;
+  padding: 0 12px;
+  gap: 6px;
+  color: #354ed0;
+  background: #e8edff;
+}
+.align-photo svg,
+.alignment svg {
+  width: 18px;
+}
+.alignment {
+  margin-top: 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.alignment label {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.alignment strong {
+  color: var(--blue);
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.alignment button {
+  flex: 1;
+  margin: 0;
+  padding: 12px;
+  font-size: 16px;
+  gap: 8px;
+}
+.alignment button:not(.primary) {
+  background: white;
+  border: 1px solid var(--line);
 }
 dialog {
   color: inherit;
@@ -998,6 +1054,13 @@ td {
     font-size: 13px;
     min-height: 64px;
   }
+  .compare-tools {
+    font-size: 13px;
+  }
+  .advanced input,
+  .advanced select {
+    font-size: 16px;
+  }
   figcaption {
     font-size: 16px;
   }
@@ -1036,12 +1099,30 @@ td {
   -webkit-touch-callout: none;
 }
 .hint {
-  text-align: center;
+  text-align: left;
   font-size: 13px;
-  margin: 4px 0 10px;
+  margin: 0;
+}
+.sheet.adjusting,
+.sheet.wiping {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.sheet.adjusting {
+  touch-action: none;
+  cursor: grab;
+}
+.sheet.adjusting:active {
+  cursor: grabbing;
+}
+.photo-drag:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: -4px;
+  border-radius: inherit;
 }
 .sheet.wiping {
-  touch-action: none;
+  touch-action: pan-y;
   cursor: ew-resize;
 }
 .wipe {

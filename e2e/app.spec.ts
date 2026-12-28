@@ -181,9 +181,234 @@ test("Recarga sin conexión y genera otro ejemplo", async ({
   ).toBeVisible();
 });
 
+async function checkViewerWidth(page: Page) {
+  await checkFlow(page);
+  const clipped = await page
+    .locator(
+      ".viewer, .sheet, .tag, .comparison, .viewer button, .viewer input",
+    )
+    .evaluateAll(
+      (els, width) =>
+        els
+          .filter((el) => {
+            const box = el.getBoundingClientRect();
+            return (
+              box.left < 0 ||
+              box.right > width ||
+              (el.matches("button, .tag") && el.scrollWidth > el.clientWidth)
+            );
+          })
+          .map((el) => el.className || el.textContent),
+      page.viewportSize()!.width,
+    );
+  expect(clipped).toEqual([]);
+}
+
+// Mide las dos capas en fracciones del dibujo para comparar vistas de distinto tamaño.
+async function alignments(page: Page) {
+  return page.locator(".sheet").evaluateAll((sheets) =>
+    sheets.map((sheet) => {
+      const [drawing, photo] = [...sheet.querySelectorAll("img")].map((img) =>
+        img.getBoundingClientRect(),
+      );
+      return {
+        zoom: photo.width / drawing.width,
+        x:
+          (photo.left + photo.right - drawing.left - drawing.right) /
+          (2 * drawing.width),
+        y:
+          (photo.top + photo.bottom - drawing.top - drawing.bottom) /
+          (2 * drawing.height),
+      };
+    }),
+  );
+}
+
+type TouchPoint = { x: number; y: number; id?: number };
+
+async function touchGesture(
+  page: Page,
+  start: TouchPoint[],
+  end: TouchPoint[],
+) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: start,
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: end,
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await cdp.detach();
+}
+
+function pinch(page: Page, x: number, y: number, from: number, to: number) {
+  const fingers = (d: number) => [
+    { x: x - d, y, id: 1 },
+    { x: x + d, y, id: 2 },
+  ];
+  return touchGesture(page, fingers(from), fingers(to));
+}
+
+async function dragSheet(page: Page, touch: boolean, dx: number, dy = 0) {
+  const box = (await page.locator(".sheet").first().boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const end = { x: x + dx * box.width, y: y + dy * box.height };
+  if (touch) {
+    await touchGesture(page, [{ x, y }], [end]);
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 5 });
+    await page.mouse.up();
+  }
+}
+
+test("Ajustar foto conserva la referencia en los nueve pasos y la reinicia en otro dibujo", async ({
+  page,
+  isMobile,
+  browserName,
+}) => {
+  await page.getByText("Rostros").click();
+  await page.getByText(localLabel).click();
+  const adjust = page.getByRole("button", { name: "Ajustar foto" });
+  const done = page.getByRole("button", { name: "Listo" });
+  const original = page.getByRole("button", { name: "Foto original" });
+  const photo = page.getByAltText("Foto original");
+  const zoom = page.getByRole("slider", { name: "Zoom" });
+  const opacity = page.getByLabel("Opacidad de la foto");
+  const centered = [{ zoom: 1, x: 0, y: 0 }];
+
+  await expect(page.getByText("Paso 1 de 9")).toBeVisible();
+  await expect(adjust).toHaveCount(0);
+  await original.press("Enter");
+  await opacity.fill("80");
+  await adjust.click();
+  await expect(zoom).toHaveValue("100");
+  await expect(photo).toHaveCSS("opacity", "0.4");
+  await expect(page.locator(".sheet")).toHaveCSS("touch-action", "none");
+  await zoom.press("Home");
+  await expect(zoom).toHaveValue("50");
+  expect((await alignments(page))[0].zoom).toBeCloseTo(0.5);
+  await zoom.press("End");
+  await expect(zoom).toHaveValue("200");
+  const sketch = page.getByAltText("Dibujo del paso 1");
+  const before = await sketch.boundingBox();
+  const touch = isMobile && browserName === "chromium";
+  await dragSheet(page, touch, 0.1, -0.07);
+  const [moved] = await alignments(page);
+  expect(moved.zoom).toBeCloseTo(2);
+  expect(moved.x).toBeCloseTo(0.1);
+  expect(moved.y).toBeCloseTo(-0.07);
+  expect(await sketch.boundingBox()).toEqual(before);
+  await checkViewerWidth(page);
+  await page.getByRole("button", { name: "Centrar" }).click();
+  await expect(zoom).toHaveValue("100");
+  expect(await alignments(page)).toEqual(centered);
+
+  await zoom.fill("85");
+  await dragSheet(page, touch, -0.08, 0.06);
+  await done.click();
+  await expect(opacity).toHaveValue("80");
+  await expect(photo).toHaveCSS("opacity", "0.8");
+  await expect(page.locator(".sheet")).toHaveCSS("touch-action", "auto");
+  await checkViewerWidth(page);
+  await page.getByRole("slider", { name: "Paso", exact: true }).press("End");
+  await expect(page.getByAltText("Dibujo del paso 9")).toBeVisible();
+  const [last] = await alignments(page);
+  expect(last.zoom).toBeCloseTo(0.85);
+  expect(last.x).toBeCloseTo(-0.08);
+  expect(last.y).toBeCloseTo(0.06);
+  await page.getByRole("button", { name: "Vista vertical" }).click();
+  await expect(photo).toHaveCount(9);
+  for (const a of await alignments(page)) {
+    expect(a.zoom).toBeCloseTo(last.zoom);
+    expect(a.x).toBeCloseTo(last.x);
+    expect(a.y).toBeCloseTo(last.y);
+  }
+  await checkViewerWidth(page);
+  await adjust.click();
+  await expect(zoom).toHaveValue("85");
+  await page.getByLabel(/Mover la foto/).press("ArrowRight");
+  await done.click();
+  await expect(photo).toHaveCount(9);
+  expect((await alignments(page))[8].x).toBeGreaterThan(last.x);
+
+  await page.getByLabel("Cambiar tema").click();
+  await page.getByText("Partes del cuerpo").click();
+  await page.getByText(localLabel).click();
+  await original.click();
+  expect(await alignments(page)).toEqual(centered);
+});
+
+test("El ajuste en Barrido admite pellizco y devuelve el control a la cortina sin recortes", async ({
+  page,
+  isMobile,
+  browserName,
+}) => {
+  // También probamos el motor de Safari con las dimensiones del teléfono.
+  if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText("Partes del cuerpo").click();
+  await page.getByText(localLabel).click();
+  await page.getByRole("button", { name: "Barrido" }).click();
+  const curtain = page.getByRole("slider", { name: "Barrido de comparación" });
+  await expect(page.locator(".tag")).toHaveText(["Foto", "Dibujo"]);
+  await expect(page.locator(".compare button")).toHaveCount(3);
+  await checkViewerWidth(page);
+  await page.getByRole("button", { name: "Ajustar foto" }).click();
+  await expect(curtain).toHaveCount(0);
+  const zoom = page.getByRole("slider", { name: "Zoom" });
+  const touch = isMobile && browserName === "chromium";
+  if (touch) {
+    const box = (await page.locator(".sheet").boundingBox())!;
+    await pinch(page, box.x + box.width / 2, box.y + box.height / 2, 40, 60);
+    await expect(zoom).toHaveValue("150");
+    expect(await page.evaluate(() => window.visualViewport!.scale)).toBe(1);
+  } else await zoom.fill("150");
+  await dragSheet(page, touch, 0.12, -0.09);
+  await checkViewerWidth(page);
+  const [aligned] = await alignments(page);
+  expect(aligned.zoom).toBeCloseTo(1.5);
+  expect(aligned.x).toBeCloseTo(0.12);
+  expect(aligned.y).toBeCloseTo(-0.09);
+  await page.getByRole("button", { name: "Listo" }).click();
+  await expect(curtain).toHaveAttribute("aria-valuenow", "50");
+  await expect(page.locator(".sheet")).toHaveCSS("touch-action", "pan-y");
+  await dragSheet(page, touch, 0.25);
+  await expect(curtain).toHaveAttribute("aria-valuenow", "75");
+  const mask = page.locator(".overlay");
+  await expect(mask).toHaveCSS("clip-path", "inset(0px 25% 0px 0px)");
+  expect(await mask.boundingBox()).toEqual(
+    await page.getByAltText("Dibujo del paso 1").boundingBox(),
+  );
+  expect(await alignments(page)).toEqual([aligned]);
+  await checkViewerWidth(page);
+  await page.getByRole("button", { name: "Foto original" }).click();
+  await expect(mask).toHaveCSS("clip-path", "none");
+  expect(await alignments(page)).toEqual([aligned]);
+
+  if (touch) {
+    await page.getByRole("button", { name: "Barrido" }).click();
+    await page.getByRole("button", { name: "Vista vertical" }).click();
+    const top = await page.evaluate(() => window.scrollY);
+    await dragSheet(page, true, 0, -0.3);
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(top);
+    await expect(curtain.first()).toHaveAttribute("aria-valuenow", "75");
+  }
+});
+
 test("Barrido y Foto original comparan el paso con la foto", async ({
   page,
   isMobile,
+  browserName,
 }) => {
   await page.getByText("Rostros").click();
   await page.getByText(localLabel).click();
@@ -198,43 +423,11 @@ test("Barrido y Foto original comparan el paso con la foto", async ({
   await expect(wipe).toHaveAttribute("aria-pressed", "true");
   const curtain = page.getByRole("slider", { name: "Barrido de comparación" });
   await expect(curtain).toHaveAttribute("aria-valuenow", "50");
-  const sheet = page.locator(".sheet");
-  const box = (await sheet.boundingBox())!;
-  const y = box.y + box.height / 2;
-  if (isMobile) {
-    const cdp = await page
-      .context()
-      .newCDPSession(page)
-      .catch(() => null);
-    if (cdp) {
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchStart",
-        touchPoints: [{ x: box.x + box.width / 2, y }],
-      });
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        touchPoints: [{ x: box.x + box.width * 0.75, y }],
-      });
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchEnd",
-        touchPoints: [],
-      });
-    } else {
-      await page.mouse.move(box.x + box.width / 2, y);
-      await page.mouse.down();
-      await page.mouse.move(box.x + box.width * 0.75, y, { steps: 5 });
-      await page.mouse.up();
-    }
-  } else {
-    await page.mouse.move(box.x + box.width / 2, y);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width * 0.75, y, { steps: 5 });
-    await page.mouse.up();
-  }
+  await dragSheet(page, isMobile && browserName === "chromium", 0.25);
   const dragged = Number(await curtain.getAttribute("aria-valuenow"));
   expect(dragged).toBeGreaterThanOrEqual(70);
   expect(dragged).toBeLessThanOrEqual(80);
-  await expect(page.getByAltText("Foto original")).toHaveCSS(
+  await expect(page.locator(".overlay")).toHaveCSS(
     "clip-path",
     `inset(0px ${100 - dragged}% 0px 0px)`,
   );
@@ -367,6 +560,14 @@ test("Ajustes agrupa el servidor y los proveedores y permite practicar siempre e
   await page.getByLabel(/Modo local/).check();
   await page.getByText("Opciones avanzadas").click();
   await expect(provider).toBeVisible();
+  await expect(page.locator(".proxy")).toContainText(
+    "recurre automáticamente a OpenAI si está configurado",
+  );
+  await expect(provider.locator("option:checked")).toHaveText(
+    "fal.ai · Nano Banana 3 (principal)",
+  );
+  await provider.selectOption({ label: "OpenAI (respaldo opcional)" });
+  await expect(provider).toHaveValue("1");
   await expect(page.getByLabel("Código de acceso beta")).toBeVisible();
   await expect(lab).toBeVisible();
   await page.getByLabel("Cerrar").click();
@@ -422,23 +623,7 @@ test("Animales permite encuadrar, volver a ajustar y comparar el mismo JPEG envi
     y = box.y + box.height / 2;
   const zoom = page.getByRole("slider", { name: "Zoom" });
   if (isMobile && browserName === "chromium") {
-    const cdp = await page.context().newCDPSession(page);
-    const fingers = (d: number) => [
-      { x: x - d, y, id: 1 },
-      { x: x + d, y, id: 2 },
-    ];
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchStart",
-      touchPoints: fingers(35),
-    });
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchMove",
-      touchPoints: fingers(75),
-    });
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchEnd",
-      touchPoints: [],
-    });
+    await pinch(page, x, y, 35, 75);
     await expect
       .poll(async () => Number(await zoom.inputValue()))
       .toBeGreaterThan(1.9);
