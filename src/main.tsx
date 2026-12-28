@@ -4,7 +4,9 @@ import {
   ArrowRight,
   Settings,
   Coins,
-  FolderOpen,
+  House,
+  Images,
+  ChevronLeft,
   Pencil,
   ChevronDown,
   FlaskConical,
@@ -26,44 +28,14 @@ import {
   type Proxy,
 } from "./providers";
 import { charge, packs, simulated } from "./billing";
-import { all, save, type Drawing } from "./storage";
+import { save, type Drawing } from "./storage";
 import { Viewer, Modal } from "./components";
 import { Lab, storageKey } from "./Lab";
 import { Photo, activePhoto, type Selection } from "./Photo";
 import { centered } from "./crop";
-function Card({ cat, open }: { cat: Category; open: () => void }) {
-  return (
-    <button className={"card " + cat.id} aria-label={cat.name} onClick={open}>
-      <div className="art">
-        <svg viewBox="0 0 340 190" aria-hidden="true">
-          <circle cx="170" cy="94" r="77" />
-          <circle
-            cx="170"
-            cy="94"
-            r="76"
-            strokeDasharray="2 6"
-            transform="translate(-2 2)"
-          />
-          <path
-            d="M37 106L305 82M158 6L182 186M74 164L261 22"
-            strokeDasharray="5 5"
-          />
-          <path d="M63 40h12m-6 -6v12M264 147h12m-6 -6v12M243 39h9m-4 -5v10M77 139h8m-4 -4v8" />
-        </svg>
-        <img src={art(cat, "sketch")} alt="" />
-      </div>
-      <div className="caption">
-        <div>
-          {cat.name}
-          <small>{cat.detail}</small>
-        </div>
-        <span>
-          <ArrowRight />
-        </span>
-      </div>
-    </button>
-  );
-}
+import { Home, Gallery } from "./Library";
+import { Trace } from "./Trace";
+
 function ProxySettings({
   proxy,
   update,
@@ -79,8 +51,8 @@ function ProxySettings({
       <h3>Servidor de IA</h3>
       <p>
         El servidor usa Nano Banana 3 de fal.ai. Ante fallos o límites de
-        solicitudes, recurre automáticamente a OpenAI si está configurado.
-        La clave que indiques en el laboratorio tiene prioridad.
+        solicitudes, recurre automáticamente a OpenAI si está configurado. La
+        clave que indiques en el laboratorio tiene prioridad.
       </p>
       <label>
         URL del servidor
@@ -220,11 +192,13 @@ function useUpdates(atHome: boolean) {
 }
 
 function App() {
-  const [screen, page] = useState<Screen>("home"),
+  const [screen, page] = useState<Screen | "gallery">("home"),
     [modal, open] = useState(""),
     [cat, choose] = useState(categories[0]),
     [selection, set] = useState<Selection>({ source: art(cat) }),
-    [drawings, list] = useState<Drawing[]>([]),
+    [saved, setSaved] = useState(false),
+    [tracing, setTracing] = useState<string>(),
+    [settings, setSettings] = useState(false),
     [drawing, view] = useState<Drawing>(),
     [coins, balance] = useState(
       Number(localStorage.getItem("trazo.saldo")) || 0,
@@ -247,7 +221,9 @@ function App() {
       return restoreKeys(keys);
     }),
     [proxy, setProxy] = useState<Proxy>(readProxy);
-  useUpdates(screen === "home" && !modal);
+  const atHome =
+    screen === "home" && !modal && !settings && tracing === undefined;
+  useUpdates(atHome);
   useEffect(() => {
     const sync = () => setOnline(navigator.onLine);
     window.addEventListener("online", sync);
@@ -264,7 +240,8 @@ function App() {
     localStorage.setItem("trazo.saldo", String(value));
     balance(value);
   }
-  function go(s: Screen) {
+  function go(s: Screen | "gallery") {
+    setSettings(false);
     page(s);
     open("");
     msg("");
@@ -274,6 +251,19 @@ function App() {
     choose(c);
     set({ source: art(c) });
     go("photo");
+  }
+  function openDrawing(d: Drawing) {
+    choose(categoryFor(d.cat));
+    set(
+      d.id === 0
+        ? { source: d.photo }
+        : {
+            source: d.photo,
+            framed: { photo: d.photo, crop: centered },
+          },
+    );
+    view(d);
+    go("viewer");
   }
   async function create(useLocal: boolean) {
     const p = useLocal ? providers[3] : selected;
@@ -325,7 +315,7 @@ function App() {
   return (
     <>
       <header>
-        <nav>
+        <div className="top-bar">
           <button disabled={busy} className="brand" onClick={() => go("home")}>
             <svg
               viewBox="0 0 44 44"
@@ -340,61 +330,30 @@ function App() {
           </button>
           <button
             disabled={busy}
-            className="folder"
-            aria-label="Mis dibujos"
-            onClick={async () => {
-              list(await all());
-              open("gallery");
-            }}
-          >
-            <FolderOpen />
-            <span>Mis dibujos</span>
-          </button>
-          <button
-            disabled={busy}
             className="coins"
             onClick={() => open("shop")}
           >
             <Coins />
             {coins} {coins === 1 ? "moneda" : "monedas"}
           </button>
-          <button
-            disabled={busy}
-            aria-label="Ajustes"
-            onClick={() => open("settings")}
-          >
-            <Settings />
-          </button>
-        </nav>
+        </div>
       </header>
-      <main>
-        <Progress screen={screen} busy={busy} go={go} />
-        {screen === "home" ? (
-          <>
-            <div className="hero">
-              <h1>
-                ¿Qué quieres{" "}
-                <span>
-                  dibujar?
-                  <svg
-                    viewBox="0 0 210 14"
-                    preserveAspectRatio="none"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M4 11Q94 -3 205 8Q104 5 28 13"
-                      fill="currentColor"
-                    />
-                  </svg>
-                </span>
-              </h1>
-            </div>
-            <section className="grid">
-              {categories.map((c) => (
-                <Card cat={c} key={c.id} open={() => select(c)} />
-              ))}
-            </section>
-          </>
+      <main hidden={settings}>
+        {screen !== "gallery" && (
+          <Progress screen={screen} busy={busy} go={go} />
+        )}
+        {screen === "gallery" ? (
+          !settings && (
+            <Gallery
+              home={() => go("home")}
+              open={openDrawing}
+              trace={setTracing}
+              saved={saved}
+              switchTab={setSaved}
+            />
+          )
+        ) : screen === "home" ? (
+          <Home select={select} trace={() => setTracing("")} active={atHome} />
         ) : screen === "photo" ? (
           <fieldset disabled={busy} className="photo-page">
             <Photo
@@ -438,12 +397,14 @@ function App() {
             </Photo>
           </fieldset>
         ) : (
-          drawing && <Viewer key={drawing.id} drawing={drawing} />
+          drawing && (
+            <Viewer key={drawing.id} drawing={drawing} trace={setTracing} />
+          )
         )}
       </main>
       {modal === "shop" && (
         <Modal title="Tienda de monedas" close={close}>
-          {screen === "photo" && !coins && (
+          {screen === "photo" && !settings && !coins && (
             <p>Necesitas una moneda para crear tu dibujo.</p>
           )}
           <p>
@@ -465,90 +426,113 @@ function App() {
           ))}
         </Modal>
       )}
-      {modal === "settings" && (
-        <Modal title="Ajustes" close={close}>
-          <label className="local-choice">
-            <input
-              type="checkbox"
-              checked={local}
-              onChange={(e) => {
-                setLocal(e.target.checked);
-                localStorage.setItem(
-                  "trazo.local",
-                  e.target.checked ? "1" : "0",
-                );
+      {settings && (
+        <main className="settings-page">
+          <div className="settings-heading">
+            <button
+              onClick={() => {
+                setSettings(false);
+                window.scrollTo(0, 0);
               }}
-            />
-            <span>
-              Modo local<small>Practica gratis sin enviar tu foto.</small>
-            </span>
-          </label>
-          <details className="advanced">
-            <summary>
-              Opciones avanzadas <ChevronDown />
-            </summary>
-            <ProxySettings proxy={proxy} update={setProxy} />
-            <label htmlFor="provider">Proveedor</label>
-            <select
-              id="provider"
-              value={provider}
-              onChange={(e) => index(+e.target.value)}
             >
-              {providers.slice(0, 3).map((a, i) => (
-                <option value={i} key={a.name}>
-                  {a.name === "fal.ai"
-                    ? "fal.ai · Nano Banana 3 (principal)"
-                    : a.name === "OpenAI Images"
-                      ? "OpenAI (respaldo opcional)"
-                      : a.name}
-                </option>
-              ))}
-            </select>
-            <button className="option" onClick={() => open("lab")}>
-              <FlaskConical />
-              Comparar modelos (Lab API)
+              <ChevronLeft /> Volver
             </button>
-            <label>
+            <h1>Ajustes</h1>
+          </div>
+          <section>
+            <label className="local-choice">
               <input
                 type="checkbox"
-                checked={fail}
-                onChange={(e) => simulate(e.target.checked)}
+                checked={local}
+                onChange={(e) => {
+                  setLocal(e.target.checked);
+                  localStorage.setItem(
+                    "trazo.local",
+                    e.target.checked ? "1" : "0",
+                  );
+                }}
               />
-              Simular fallo de IA en demo
+              <span>
+                Modo local<small>Practica gratis sin enviar tu foto.</small>
+              </span>
             </label>
-          </details>
-        </Modal>
+            <details className="advanced">
+              <summary>
+                Opciones avanzadas <ChevronDown />
+              </summary>
+              <ProxySettings proxy={proxy} update={setProxy} />
+              <label htmlFor="provider">Proveedor</label>
+              <select
+                id="provider"
+                value={provider}
+                onChange={(e) => index(+e.target.value)}
+              >
+                {providers.slice(0, 3).map((a, i) => (
+                  <option value={i} key={a.name}>
+                    {a.name === "fal.ai"
+                      ? "fal.ai · Nano Banana 3 (principal)"
+                      : a.name === "OpenAI Images"
+                        ? "OpenAI (respaldo opcional)"
+                        : a.name}
+                  </option>
+                ))}
+              </select>
+              <button className="option" onClick={() => open("lab")}>
+                <FlaskConical />
+                Comparar modelos (Lab API)
+              </button>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={fail}
+                  onChange={(e) => simulate(e.target.checked)}
+                />
+                Simular fallo de IA en demo
+              </label>
+            </details>
+          </section>
+        </main>
       )}
       {modal === "lab" && (
         <Lab providers={providers} update={update} close={close} />
       )}
-      {modal === "gallery" && (
-        <Modal title="Mis dibujos" close={close}>
-          {!drawings.length && (
-            <p>Aquí se guardarán los dibujos de este dispositivo.</p>
-          )}
-          {drawings.map((d) => (
-            <button
-              className="option"
-              key={d.id}
-              onClick={() => {
-                choose(categoryFor(d.cat));
-                set({
-                  source: d.photo,
-                  framed: { photo: d.photo, crop: centered },
-                });
-                view(d);
-                go("viewer");
-              }}
-            >
-              <img width="66" src={d.frames[8]} alt="" />
-              <div>
-                {categoryFor(d.cat).name}
-                <small>{new Date(d.id).toLocaleString("es")}</small>
-              </div>
-            </button>
-          ))}
-        </Modal>
+      {tracing !== undefined ? (
+        <Trace initial={tracing} close={() => setTracing(undefined)} />
+      ) : (
+        <nav className="bottom-nav" aria-label="Navegación principal">
+          <button
+            disabled={busy}
+            aria-current={
+              !settings && screen !== "gallery" ? "page" : undefined
+            }
+            onClick={() => go("home")}
+          >
+            <House />
+            Inicio
+          </button>
+          <button
+            disabled={busy}
+            aria-current={
+              !settings && screen === "gallery" ? "page" : undefined
+            }
+            onClick={() => go("gallery")}
+          >
+            <Images />
+            Galería
+          </button>
+          <button
+            disabled={busy}
+            aria-label="Ajustes"
+            aria-current={settings ? "page" : undefined}
+            onClick={() => {
+              setSettings(true);
+              window.scrollTo(0, 0);
+            }}
+          >
+            <Settings />
+            Ajustes
+          </button>
+        </nav>
       )}
     </>
   );

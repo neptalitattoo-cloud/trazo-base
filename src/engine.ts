@@ -42,7 +42,8 @@ export function guides(id: string, n: number, c: CanvasRenderingContext2D) {
   c.save();
   c.scale(c.canvas.width / 100, c.canvas.height / 100);
   c.strokeStyle = "#466690";
-  c.lineWidth = 0.32;
+  c.lineWidth = n <= 3 ? 0.62 : 0.36;
+  c.lineCap = "round";
   c.lineJoin = "round";
   function line(...p: number[]) {
     c.beginPath();
@@ -56,6 +57,7 @@ export function guides(id: string, n: number, c: CanvasRenderingContext2D) {
   }
   if (id === "landscape") {
     line(3, 55, 97, 55);
+    line(3, 49, 44, 58, 97, 62);
     if (n >= 2) line(0, 36, 19, 21, 30, 26, 54, 10, 87, 38, 100, 26);
     if (n >= 3) line(46, 100, 77, 78, 54, 55, 88, 78, 69, 100);
     if (n >= 4) line(0, 45, 34, 52, 68, 31, 100, 51);
@@ -75,6 +77,8 @@ export function guides(id: string, n: number, c: CanvasRenderingContext2D) {
     }
   } else if (id === "animal") {
     line(50, 16, 51, 54, 50, 96);
+    line(30, 75, 50, 66, 70, 75);
+    line(26, 34, 50, 27, 74, 34);
     if (n >= 2) {
       oval(50, 43, 31, 26);
       oval(50, 95, 34, 33);
@@ -91,6 +95,7 @@ export function guides(id: string, n: number, c: CanvasRenderingContext2D) {
     }
   } else if (id === "hand") {
     line(50, 98, 51, 58, 50, 3);
+    line(16, 37, 36, 61, 51, 58, 72, 49);
     if (n >= 2) line(40, 84, 35, 41, 69, 42, 72, 59, 61, 84, 40, 84);
     for (const [x, y, a, b] of [
       [43, 65, 14, 37],
@@ -244,4 +249,60 @@ export async function local(photo: string, cat: Category, custom = false) {
     c.globalAlpha = 1;
     return c.canvas.toDataURL("image/jpeg", 0.9);
   });
+}
+
+// Las plantillas ya tienen un dibujo a lápiz. Conservamos estos trazos en
+// lugar de volver a sombrear la foto (y con ella el fondo de la referencia).
+export async function sketchSteps(sketch: string, cat: Category) {
+  const image = await decode(sketch);
+  const w = 720;
+  const c = canvas(w);
+  const side = Math.min(image.naturalWidth, image.naturalHeight);
+  c.drawImage(
+    image,
+    (image.naturalWidth - side) / 2,
+    (image.naturalHeight - side) / 2,
+    side,
+    side,
+    0,
+    0,
+    w,
+    w,
+  );
+  const pixels = c.getImageData(0, 0, w, w);
+  const { gray, edge } = pencil(pixels.data, w);
+  const frames: string[] = [];
+  for (let n = 1; n <= 8; n++) {
+    // Deja tiempo para pintar la interfaz y responder a los toques entre pasos.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (n <= 3) {
+      c.fillStyle = "white";
+      c.fillRect(0, 0, w, w);
+    } else {
+      const threshold = Math.max(0, 6 - n) * 32;
+      for (let i = 0; i < gray.length; i++) {
+        const contour =
+          Math.max(0, edge[i] - threshold) * (n === 4 ? 0.6 : 0.85);
+        let ink = contour;
+        if (n >= 7) {
+          const x = i % w,
+            y = Math.floor(i / w);
+          const hatch = (x + y) % 7 < 2 || (n === 8 && (x - y) % 8 === 0);
+          ink =
+            contour * (n === 7 ? 0.78 : 0.48) +
+            gray[i] * (hatch ? 0.98 : n === 7 ? 0.18 : 0.54);
+        }
+        pixels.data[4 * i] =
+          pixels.data[4 * i + 1] =
+          pixels.data[4 * i + 2] =
+            255 - ink;
+      }
+      c.putImageData(pixels, 0, 0);
+    }
+    c.globalAlpha = Math.min(1, (9 - n) / 6);
+    guides(cat.id, n, c);
+    c.globalAlpha = 1;
+    frames.push(c.canvas.toDataURL("image/jpeg", 0.9));
+  }
+  return [...frames, sketch];
 }

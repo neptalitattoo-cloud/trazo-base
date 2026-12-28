@@ -18,6 +18,7 @@ import {
   Check,
   RotateCcw,
   ZoomIn,
+  Copy,
 } from "lucide-react";
 import { categoryFor } from "./catalog";
 import { centered, transformReference, type Crop } from "./crop";
@@ -247,7 +248,13 @@ function Sheet({
     </div>
   );
 }
-export function Viewer({ drawing: d }: { drawing: Drawing }) {
+export function Viewer({
+  drawing: d,
+  trace,
+}: {
+  drawing: Drawing;
+  trace: (src: string) => void;
+}) {
   const [step, set] = useState(1),
     [scroll, toggle] = useState(false),
     [mode, setMode] = useState<CompareMode>("none"),
@@ -348,6 +355,15 @@ export function Viewer({ drawing: d }: { drawing: Drawing }) {
               <ImageIcon />
               Foto original
             </button>
+            {!vertical && (
+              <button
+                className="trace-step"
+                onClick={() => trace(d.frames[step - 1])}
+              >
+                <Copy />
+                Calcar
+              </button>
+            )}
           </div>
           {mode !== "none" && (
             <div className="row compare-tools">
@@ -400,6 +416,12 @@ export function Viewer({ drawing: d }: { drawing: Drawing }) {
                 pos={pos}
                 setPos={setPos}
               />
+              {vertical && (
+                <button className="trace-step" onClick={() => trace(f)}>
+                  <Copy />
+                  Calcar
+                </button>
+              )}
             </figure>
           ),
       )}

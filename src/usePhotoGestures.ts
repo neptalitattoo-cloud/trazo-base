@@ -14,11 +14,11 @@ function point(e: PointerEvent<HTMLElement>) {
   };
 }
 
-function gesture(points: Map<number, Point>) {
+function gesture(points: Map<number, Point>, aspect: number) {
   const [a, b = a] = points.values();
   return {
     center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-    distance: Math.hypot(a.x - b.x, a.y - b.y),
+    distance: Math.hypot((a.x - b.x) * aspect, a.y - b.y),
   };
 }
 
@@ -39,9 +39,11 @@ export function usePhotoGestures(
     },
     onPointerMove(e: PointerEvent<HTMLElement>) {
       if (!points.has(e.pointerId)) return;
-      const before = gesture(points);
+      // En el calco el marco puede ser rectangular. Mide los dos ejes en la misma unidad.
+      const aspect = e.currentTarget.clientWidth / e.currentTarget.clientHeight;
+      const before = gesture(points, aspect);
       points.set(e.pointerId, point(e));
-      const after = gesture(points);
+      const after = gesture(points, aspect);
       const scale = before.distance ? after.distance / before.distance : 1;
       update((prev) =>
         transform(prev, prev.zoom * scale, before.center, after.center),

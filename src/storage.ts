@@ -17,3 +17,6 @@ export async function save(d: Drawing) {
 export async function all(): Promise<Drawing[]> {
   return (await db).getAll("dibujos").then((items) => items.reverse());
 }
+export async function removeDrawing(id: number) {
+  await (await db).delete("dibujos", id);
+}

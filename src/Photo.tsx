@@ -197,7 +197,7 @@ export function Photo({
           ) : (
             <>
               <div className="actions upload">
-                {["Galería", "Cámara"].map((name, i) => (
+                {["Subir foto", "Cámara"].map((name, i) => (
                   <div key={name}>
                     <input
                       hidden

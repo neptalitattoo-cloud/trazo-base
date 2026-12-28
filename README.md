@@ -14,10 +14,20 @@ npm run dev
 Abre la dirección de Vite con la ruta `/trazo-base/`.
 
 1. Elige **Rostros**, **Partes del cuerpo**, **Animales**, **Paisajes**, **Flores y plantas** u **Objetos**.
-2. Usa **Galería** o **Cámara**, o prueba con un ejemplo. Arrastra la foto y amplíala con dos dedos o con **Zoom**. **Centrar** restablece el encuadre. Pulsa **Continuar** y luego **Crear mi dibujo paso a paso**. Para practicar sin enviar la foto elige **Dibujar gratis sin conexión** o activa **Modo local** en Ajustes.
+2. Usa **Subir foto** o **Cámara**, o prueba con un ejemplo. Arrastra la foto y amplíala con dos dedos o con **Zoom**. **Centrar** restablece el encuadre. Pulsa **Continuar** y luego **Crear mi dibujo paso a paso**. Para practicar sin enviar la foto elige **Dibujar gratis sin conexión** o activa **Modo local** en Ajustes.
 3. Sigue las nueve instrucciones con las flechas o en **Vista vertical**. Arrastra **Barrido** para comparar. Toca **Foto original** para ajustar la opacidad o mantén pulsado más de 0,4 segundos para ver la foto completa. Para volver a encuadrar, toca **Tu foto**.
 
-La cámara depende del dispositivo y del navegador. Para probar la caché sin conexión usa la compilación de producción en localhost o HTTPS y espera a que termine la primera carga.
+En **Inicio**, las tarjetas muestran los nueve pasos de cada ejemplo. Si el dispositivo tiene activada la reducción de movimiento, muestran el último paso. En **Galería → Para practicar**, cada plantilla se abre gratis con **Paso a paso** o **Calcar**. En **Mis dibujos** puedes abrir o eliminar los dibujos guardados en este dispositivo.
+
+### Modo calco
+
+Desde **Inicio → Modo calco**, elige una foto propia, la cámara o una plantilla de dibujo o de foto. También puedes pulsar **Calcar** en cualquier paso del visor. **Volver** te devuelve al paso que estabas viendo. El calco funciona sin monedas y las imágenes se quedan en tu dispositivo.
+
+- En **Calco en pantalla**, pon el papel sobre la pantalla iluminada. Arrastra la imagen para moverla y pellizca para cambiar el tamaño. Puedes girarla, voltearla, ajustar la opacidad y añadir una cuadrícula.
+- En **Proyector con cámara**, coloca el teléfono en un soporte con la cámara trasera apuntando al papel. Pulsa **Zoom** para alternar entre 1x y 2x. Al cambiar al calco en pantalla o salir del proyector, se apaga la cámara.
+- **Pantalla completa** despeja el área de dibujo. **Bloquear pantalla** fija el calco mientras dibujas. Toca **Desbloquear** para volver a los controles.
+
+La cámara, la pantalla completa y la opción de mantener la pantalla encendida dependen del dispositivo y del navegador. Para probar la caché sin conexión usa la compilación de producción en localhost o HTTPS y espera a que termine la primera carga.
 
 ```sh
 npm run build
@@ -46,6 +56,8 @@ Para preparar los recursos web de Capacitor ejecuta `VITE_BASE=/ npm run build`.
 
 - `src/catalog.ts` contiene seis categorías y 54 instrucciones. El par de imágenes de Animales en `public/art/` se generó para esta aplicación. El resto procede del conjunto autorizado de ejemplos. Los tipos DM Sans y Fraunces se sirven localmente.
 - `src/main.tsx` coordina las pantallas, ajustes y tienda. `src/components.tsx` reúne el visor, los controles de comparación y los diálogos.
+- `src/Library.tsx` muestra los ejemplos y los proyectos guardados. `src/practice.ts` comparte las nueve vistas de cada plantilla en memoria entre Inicio y Galería.
+- `src/Trace.tsx` permite calcar fotos y dibujos. `src/useTracingDevices.ts` gestiona la cámara, la pantalla completa y la suspensión.
 - `src/Photo.tsx` y `src/crop.ts` permiten desplazar y ampliar la foto sin dejar huecos. El recorte es un JPEG cuadrado de 900 × 900. Se usa el mismo archivo para la generación y la comparación. El original se conserva durante la sesión de edición. Al reabrir un dibujo se parte del recorte guardado.
 - `src/engine.ts` mezcla guías, contornos y rayado en nueve vistas locales de 720 píxeles. Usa plantillas para los ejemplos y aproxima los bordes de las fotos propias o reencuadradas con segmentos. Las guías son orientativas.
 - `src/storage.ts` guarda la referencia normalizada y los nueve pasos del visor en IndexedDB. **Mis dibujos** los recupera en el mismo navegador y origen. Al leer los proyectos antiguos, `digital` y `paper` se muestran como **Rostros** sin reescribir los originales. Las demás categorías conservan sus identificadores. Borrar datos del sitio o agotar la cuota afecta a la biblioteca. Los resultados del laboratorio son temporales.

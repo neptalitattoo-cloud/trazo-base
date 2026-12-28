@@ -4,6 +4,37 @@ import { createCanvas } from "@napi-rs/canvas";
 const createLabel = "Crear mi dibujo paso a paso";
 const localLabel = "Dibujar gratis sin conexión";
 
+async function navigate(page: Page, name: "Inicio" | "Galería" | "Ajustes") {
+  const button = page
+    .getByRole("navigation")
+    .getByRole("button", { name, exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-current", "page");
+}
+
+async function aboveNavigation(page: Page, selector: string) {
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  const last = await page.locator(selector).last().boundingBox();
+  const bar = await page.getByRole("navigation").boundingBox();
+  expect(last!.y + last!.height).toBeLessThanOrEqual(bar!.y);
+  await page.evaluate(() => window.scrollTo(0, 0));
+}
+
+async function checkWidth(page: Page) {
+  expect(
+    await page.evaluate(
+      () =>
+        [
+          document.documentElement,
+          ...document.querySelectorAll("dialog[open]"),
+        ].every((el) => el.scrollWidth <= el.clientWidth) &&
+        document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+}
+
 async function advanced(page: Page) {
   await page.getByLabel("Ajustes").click();
   await page.getByText("Opciones avanzadas").click();
@@ -12,11 +43,7 @@ async function checkFlow(page: Page) {
   await expect(page.locator("body")).not.toContainText(
     /\b(IA|modelo|proveedor|API|proxy|prompt|lab|gemini|openai|nano banana|fal\.ai)\b/i,
   );
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
+  await checkWidth(page);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -39,7 +66,7 @@ test("Recorrido local y recuperación de los nueve pasos", async ({
   const cards = page.locator(".card");
   await expect(cards).toHaveCount(6);
   await checkFlow(page);
-  await expect(page.locator(".grid .card")).toHaveText([
+  await expect(page.locator(".grid .caption")).toHaveText([
     /^Rostros/,
     /^Partes del cuerpo/,
     /^Animales/,
@@ -56,28 +83,7 @@ test("Recorrido local y recuperación de los nueve pasos", async ({
         ),
     )
     .toBe(true);
-  if (isMobile) {
-    expect(
-      await page.evaluate(() =>
-        [...document.querySelectorAll("*")]
-          .filter((el) =>
-            ["fixed", "sticky"].includes(getComputedStyle(el).position),
-          )
-          .some((el) => {
-            const a = el.getBoundingClientRect();
-            return [...document.querySelectorAll(".card")].some((card) => {
-              const b = card.getBoundingClientRect();
-              return (
-                a.bottom > b.top &&
-                a.top < b.bottom &&
-                a.left < b.right &&
-                a.right > b.left
-              );
-            });
-          }),
-      ),
-    ).toBe(false);
-  }
+  if (isMobile) await aboveNavigation(page, ".card");
   await page.getByText("Rostros").click();
   await checkFlow(page);
   await page.getByText("Foto de ejemplo").click();
@@ -97,9 +103,10 @@ test("Recorrido local y recuperación de los nueve pasos", async ({
   await page.getByText("Vista vertical", { exact: false }).click();
   await expect(page.locator("figure")).toHaveCount(9);
   await page.reload();
-  await page.getByLabel("Mis dibujos").click();
+  await navigate(page, "Galería");
+  await page.getByRole("button", { name: "Mis dibujos" }).click();
   await checkFlow(page);
-  await page.getByRole("dialog").getByText("Rostros").click();
+  await page.locator(".saved-grid").getByText("Rostros").click();
   await expect(page.getByText("Paso 1 de 9")).toBeVisible();
 });
 test("Tienda, cobro de la demo y devolución ante un fallo", async ({
@@ -119,7 +126,7 @@ test("Tienda, cobro de la demo y devolución ante un fallo", async ({
   await page.getByLabel("Cambiar foto").click();
   await advanced(page);
   await page.getByText("Simular fallo", { exact: false }).click();
-  await page.getByLabel("Cerrar").click();
+  await page.getByRole("button", { name: "Volver", exact: true }).click();
   await create.click();
   await expect(page.getByRole("alert")).toContainText("Se devolvió 1 moneda");
   await expect(page.getByText("7 monedas")).toBeVisible();
@@ -136,7 +143,7 @@ test("Compara dos proveedores simulados sin llamadas externas", async ({
   await page.getByText("Comparar modelos (Lab API)").click();
   await page.getByLabel("Categoría").selectOption("botanical");
   await page.getByRole("checkbox", { name: /OpenAI/ }).check();
-  await page.getByRole("checkbox", { name: "Local" }).uncheck();
+  await page.getByRole("checkbox", { name: "Local", exact: true }).uncheck();
   await page
     .getByRole("button", { name: "Comparar modelos", exact: true })
     .click();
@@ -359,7 +366,7 @@ test("El ajuste en Barrido admite pellizco y devuelve el control a la cortina si
   await page.getByRole("button", { name: "Barrido" }).click();
   const curtain = page.getByRole("slider", { name: "Barrido de comparación" });
   await expect(page.locator(".tag")).toHaveText(["Foto", "Dibujo"]);
-  await expect(page.locator(".compare button")).toHaveCount(3);
+  await expect(page.locator(".compare button")).toHaveCount(4);
   await checkViewerWidth(page);
   await page.getByRole("button", { name: "Ajustar foto" }).click();
   await expect(curtain).toHaveCount(0);
@@ -458,11 +465,7 @@ test("Barrido y Foto original comparan el paso con la foto", async ({
   await expect(original).toHaveAttribute("aria-pressed", "false");
 
   // Sin desbordes horizontales en móvil ni iPad.
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
+  await checkWidth(page);
 });
 
 // HTTP local: el WebKit de pruebas de este equipo no tiene TLS, y el proxy admite http en localhost.
@@ -473,7 +476,7 @@ async function saveProxy(page: Page, code = "") {
   if (code) await page.getByLabel("Código de acceso beta").fill(code);
   await page.getByRole("button", { name: "Guardar servidor" }).click();
   await expect(page.getByRole("status")).toContainText("Servidor guardado");
-  await page.getByLabel("Cerrar").click();
+  await page.getByRole("button", { name: "Volver", exact: true }).click();
 }
 async function buyAndGenerate(page: Page) {
   const create = page.getByText(createLabel);
@@ -533,7 +536,7 @@ test("Sin proxy la IA sigue en demo local y un error del proxy se explica", asyn
     .fill("http://inseguro.example");
   await page.getByRole("button", { name: "Guardar servidor" }).click();
   await expect(page.getByRole("status")).toContainText("https://");
-  await page.getByLabel("Cerrar").click();
+  await page.getByRole("button", { name: "Volver", exact: true }).click();
   await buyAndGenerate(page);
   await expect(page.getByText("Paso 1 de 9")).toBeVisible();
   await checkFlow(page);
@@ -570,7 +573,7 @@ test("Ajustes agrupa el servidor y los proveedores y permite practicar siempre e
   await expect(provider).toHaveValue("1");
   await expect(page.getByLabel("Código de acceso beta")).toBeVisible();
   await expect(lab).toBeVisible();
-  await page.getByLabel("Cerrar").click();
+  await page.getByRole("button", { name: "Volver", exact: true }).click();
   await page.reload();
   await page.getByText("Animales").click();
   await expect(page.getByText(/Gratis · Tu foto/)).toBeVisible();
@@ -607,7 +610,7 @@ test("Animales permite encuadrar, volver a ajustar y comparar el mismo JPEG envi
     "environment",
   );
   const file = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Galería" }).click();
+  await page.getByRole("button", { name: "Subir foto" }).click();
   await (await file).setFiles(wideImage());
   const canvas = page.locator("canvas");
   await expect(canvas).toBeVisible();
@@ -706,9 +709,10 @@ test("Mis dibujos abre proyectos previos sin modificar sus imágenes", async ({
     });
     db.close();
   });
-  await page.getByLabel("Mis dibujos").click();
-  const gallery = page.getByRole("dialog");
-  await expect(gallery.locator(".option")).toHaveCount(5);
+  await navigate(page, "Galería");
+  await page.getByRole("button", { name: "Mis dibujos" }).click();
+  const gallery = page.locator(".saved-grid");
+  await expect(gallery.locator(".saved")).toHaveCount(5);
   await expect(gallery.getByText("Rostros")).toHaveCount(2);
   for (const name of ["Partes del cuerpo", "Flores y plantas", "Objetos"])
     await expect(gallery.getByText(name)).toBeVisible();
@@ -744,4 +748,491 @@ test("Cámara abre el mismo encuadre y permite cambiar de referencia", async ({
   await page.getByRole("button", { name: "Encuadrar", exact: true }).click();
   await expect(page.getByRole("slider", { name: "Zoom" })).toHaveValue("1");
   await checkFlow(page);
+});
+
+test("Inicio anima las seis referencias locales y respeta el movimiento reducido", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" || req.url().startsWith("https:"))
+      requests.push(req.url());
+  });
+  await page.reload();
+  const art = page.locator(".grid .art");
+  await expect(art).toHaveCount(6);
+  await expect
+    .poll(() =>
+      art.evaluateAll((cards) =>
+        cards.every((card) => {
+          const photo = card.querySelector<HTMLImageElement>(".reference")!;
+          const step = card.querySelector(".step-badge")!;
+          const frame = card.getBoundingClientRect();
+          const thumb = photo.getBoundingClientRect();
+          const badge = step.getBoundingClientRect();
+          return (
+            photo.naturalWidth > 800 &&
+            photo.src.endsWith("-photo.webp") &&
+            thumb.left >= frame.left &&
+            thumb.left - frame.left < 14 &&
+            frame.bottom - thumb.bottom < 14 &&
+            thumb.bottom <= frame.bottom &&
+            parseFloat(getComputedStyle(photo).borderRadius) > 0 &&
+            frame.right - badge.right < 14 &&
+            badge.right <= frame.right &&
+            frame.bottom - badge.bottom < 14 &&
+            badge.bottom <= frame.bottom &&
+            thumb.right < badge.left &&
+            /^Paso [1-9]$/.test(step.textContent!)
+          );
+        }),
+      ),
+    )
+    .toBe(true);
+  const badges = art.locator(".step-badge");
+  await expect
+    .poll(async () => new Set(await badges.allTextContents()).size)
+    .toBeGreaterThan(2);
+  // Comprueba los cambios del dibujo y del número en cada tarjeta.
+  await page.evaluate(() => {
+    for (const card of document.querySelectorAll(".grid .art")) {
+      const current = () => card.querySelector("img")!.src;
+      const frame = current(),
+        step = card.textContent;
+      const observer = new MutationObserver(() => {
+        if (card.textContent !== step && current() !== frame) {
+          card.setAttribute("data-advanced", "");
+          observer.disconnect();
+        }
+      });
+      observer.observe(card, {
+        attributes: true,
+        characterData: true,
+        childList: true,
+        subtree: true,
+      });
+    }
+  });
+  await expect(page.locator("[data-advanced]")).toHaveCount(6);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(badges).toHaveText(Array(6).fill("Paso 9"));
+  await page.waitForTimeout(2300);
+  await expect(badges).toHaveText(Array(6).fill("Paso 9"));
+  await expect(art.locator('img[src$="-sketch.webp"]')).toHaveCount(6);
+  await checkFlow(page);
+  expect(requests).toEqual([]);
+});
+
+test("La barra inferior deja accesibles Inicio, Galería y Ajustes a 390 px", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bar = page.getByRole("navigation");
+  await expect(bar.getByRole("button")).toHaveText([
+    "Inicio",
+    "Galería",
+    "Ajustes",
+  ]);
+  await expect(page.locator("header button")).toHaveCount(2);
+  const box = (await bar.boundingBox())!;
+  expect(box.y + box.height).toBe(844);
+  async function visibleWithoutScrolling(selector: string) {
+    await checkFlow(page);
+    const last = (await page.locator(selector).last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(box.y);
+  }
+  await visibleWithoutScrolling(".card");
+  await page.getByRole("button", { name: "Rostros" }).click();
+  await visibleWithoutScrolling(".tools .secondary");
+  await page.getByRole("button", { name: "Encuadrar", exact: true }).click();
+  await expect(page.locator("canvas")).toBeVisible();
+  await visibleWithoutScrolling(".tools .secondary");
+  await page.getByText("Cancelar").click();
+  await page.getByText(localLabel).click();
+  await page.getByRole("button", { name: "Barrido" }).click();
+  await visibleWithoutScrolling(".align-photo");
+  await navigate(page, "Galería");
+  await visibleWithoutScrolling(".practice-actions button");
+  await page.getByRole("button", { name: "Mis dibujos" }).click();
+  await page.getByRole("button", { name: /Eliminar Rostros/ }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Eliminar", exact: true })
+    .click();
+  await checkFlow(page);
+  await page.getByRole("button", { name: "Ir a Inicio" }).click();
+  await expect(page.locator(".hero")).toBeVisible();
+  await navigate(page, "Ajustes");
+  await checkWidth(page);
+  await page.getByText("Opciones avanzadas").click();
+  await checkWidth(page);
+  await aboveNavigation(page, ".advanced label");
+  await page.getByText("Comparar modelos (Lab API)").click();
+  await checkWidth(page);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cerrar" })
+    .click();
+  await navigate(page, "Inicio");
+  await checkFlow(page);
+  await page.getByText("0 monedas").click();
+  await checkWidth(page);
+});
+
+test("Para practicar permite calcar o seguir los nueve pasos sin subir fotos ni gastar monedas", async ({
+  page,
+}) => {
+  const calls: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST") calls.push(req.url());
+  });
+  await navigate(page, "Galería");
+  await expect(
+    page.getByRole("button", { name: "Para practicar" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("article")).toHaveCount(6);
+  const card = page.getByRole("article", { name: "Flores y plantas" });
+  await card.getByRole("button", { name: "Calcar" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByAltText("Plantilla para calcar")).toHaveAttribute(
+    "src",
+    /botanical-sketch.webp$/,
+  );
+  await dialog.getByText("Volver").click();
+  await card.getByRole("button", { name: "Paso a paso" }).click();
+  const slider = page.getByRole("slider", { name: "Paso", exact: true });
+  await expect(slider).toHaveValue("1");
+  await slider.fill("5");
+  await page.getByRole("button", { name: "Barrido" }).click();
+  await page.getByRole("button", { name: "Ajustar foto" }).click();
+  await page.getByRole("slider", { name: "Zoom" }).fill("120");
+  await page.getByRole("button", { name: "Listo" }).click();
+  const src = await page.getByAltText("Dibujo del paso 5").getAttribute("src");
+  await page.getByRole("button", { name: "Calcar" }).click();
+  await expect(dialog.getByAltText("Plantilla para calcar")).toHaveAttribute(
+    "src",
+    src!,
+  );
+  await dialog.getByText("Volver").click();
+  await expect(slider).toHaveValue("5");
+  await expect(page.getByRole("button", { name: "Barrido" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect((await alignments(page))[0].zoom).toBeCloseTo(1.2);
+  await page.getByRole("button", { name: "Foto original" }).click();
+  await expect(page.getByAltText("Foto original")).toHaveAttribute(
+    "src",
+    /botanical-photo.webp$/,
+  );
+  await page.getByRole("button", { name: "Vista vertical" }).click();
+  await expect(page.locator("figure")).toHaveCount(9);
+  await page
+    .locator("figure")
+    .last()
+    .getByRole("button", { name: "Calcar" })
+    .click();
+  await expect(dialog.getByAltText("Plantilla para calcar")).toHaveAttribute(
+    "src",
+    /botanical-sketch.webp$/,
+  );
+  await dialog.getByText("Volver").click();
+  await expect(page.locator("figure")).toHaveCount(9);
+  await checkFlow(page);
+  await navigate(page, "Galería");
+  await page.getByRole("button", { name: "Mis dibujos" }).click();
+  await expect(page.getByText("Tu primer dibujo te espera")).toBeVisible();
+  await expect(page.getByText("0 monedas")).toBeVisible();
+  expect(calls).toEqual([]);
+});
+
+test("Mis dibujos muestra dos columnas y permite cancelar o confirmar el borrado", async ({
+  page,
+}) => {
+  for (const name of ["Animales", "Objetos"]) {
+    await page.getByRole("button", { name }).click();
+    await page.getByText(localLabel).click();
+    await expect(page.getByText("Paso 1 de 9")).toBeVisible();
+    await navigate(page, "Inicio");
+  }
+  await navigate(page, "Galería");
+  await page.getByRole("button", { name: "Mis dibujos" }).click();
+  const cards = page.locator(".saved");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText("Objetos");
+  const boxes = await cards.evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().toJSON()),
+  );
+  expect(boxes[0].y).toBe(boxes[1].y);
+  expect(boxes[1].x).toBeGreaterThan(boxes[0].right);
+  await expect(cards.locator("small").first()).toHaveText(/\d+ .+ \d{4}/);
+  await expect(cards.locator("img")).toHaveCount(2);
+  await checkFlow(page);
+  const remove = page.getByRole("button", { name: /Eliminar Objetos/ });
+  await remove.click();
+  await page.getByRole("button", { name: "Cancelar" }).click();
+  await expect(cards).toHaveCount(2);
+  await remove.click();
+  await checkWidth(page);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Eliminar", exact: true })
+    .click();
+  await expect(cards).toHaveCount(1);
+  await page.reload();
+  await navigate(page, "Galería");
+  await page.getByRole("button", { name: "Mis dibujos" }).click();
+  await expect(cards).toHaveCount(1);
+  await cards.getByRole("button", { name: /Abrir Animales/ }).click();
+  await expect(page.getByText("Paso 1 de 9")).toBeVisible();
+  await page.getByLabel("Siguiente").click();
+  const src = await page.getByAltText("Dibujo del paso 2").getAttribute("src");
+  await page.getByRole("button", { name: "Calcar" }).click();
+  await expect(page.getByAltText("Plantilla para calcar")).toHaveAttribute(
+    "src",
+    src!,
+  );
+  await page.getByRole("button", { name: "Volver", exact: true }).click();
+  await expect(page.getByText("Paso 2 de 9")).toBeVisible();
+});
+
+test("Modo calco desde Inicio permite mover, graduar, bloquear y volver sin coste", async ({
+  page,
+  isMobile,
+  browserName,
+}) => {
+  const calls: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST") calls.push(req.url());
+  });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "wakeLock", {
+      value: {
+        request: async (kind: string) => {
+          document.body.dataset.wake = kind;
+          return {
+            release: async () => {
+              document.body.dataset.wake = "released";
+            },
+          };
+        },
+      },
+    });
+    // El calco ampliado también debe funcionar sin la API nativa.
+    Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+      value: undefined,
+    });
+  });
+  await page.getByRole("button", { name: "Modo calco" }).click();
+  const dialog = page.getByRole("dialog", { name: "Modo calco" });
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(dialog.getByText("Plantillas de práctica")).toBeVisible();
+  await expect(dialog.locator(".card")).toHaveCount(6);
+  await checkFlow(page);
+  await button("Fotos").click();
+  await expect(dialog.locator("img[src$='-photo.webp']")).toHaveCount(6);
+  await button("Dibujos").click();
+  await button("Animales").click();
+  await expect(button("Calco en pantalla")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator("body")).toHaveAttribute("data-wake", "screen");
+  await expect(
+    dialog.getByText("Sube el brillo de tu pantalla y coloca el papel encima"),
+  ).toBeVisible();
+  const image = dialog.getByAltText("Plantilla para calcar");
+  const stage = dialog.locator(".trace-stage");
+  const scale = dialog.getByRole("slider", { name: "Escala" });
+  await expect(image).toHaveAttribute("src", /animal-sketch.webp$/);
+  const rect = (await stage.boundingBox())!;
+  const x = rect.x + rect.width / 2,
+    y = rect.y + rect.height / 2;
+  if (isMobile && browserName === "chromium") {
+    await pinch(page, x, y, 40, 60);
+    await expect(scale).toHaveValue("150");
+    await touchGesture(page, [{ x, y }], [{ x: x + 21, y: y + 4 }]);
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 21, y + 4);
+    await page.mouse.up();
+  }
+  const transform = () =>
+    image.evaluate((el) => (el as HTMLElement).style.transform);
+  await expect.poll(transform).not.toContain("translate(0%, 0%)");
+  await scale.press("Home");
+  await expect(scale).toHaveValue("50");
+  await scale.press("End");
+  await expect(scale).toHaveValue("200");
+  const opacity = dialog.getByRole("slider", { name: "Opacidad" });
+  await opacity.press("Home");
+  await expect(opacity).toHaveValue("10");
+  await opacity.fill("62");
+  await expect(image).toHaveCSS("opacity", "0.62");
+  await dialog.getByRole("slider", { name: "Girar" }).fill("-90");
+  await button("Voltear").click();
+  await button("Cuadrícula").click();
+  await expect(dialog.locator(".trace-grid")).toBeVisible();
+  await expect(button("Voltear")).toHaveAttribute("aria-pressed", "true");
+  expect(await transform()).toContain("rotate(-90deg)");
+  expect(await transform()).toContain("scaleX(-1)");
+  await checkWidth(page);
+  const before = await image.boundingBox();
+  await button("Bloquear pantalla").click();
+  await expect(dialog.getByRole("slider")).toHaveCount(0);
+  await expect(button("Desbloquear")).toBeVisible();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 55, y + 20);
+  await page.mouse.up();
+  expect(await image.boundingBox()).toEqual(before);
+  await checkWidth(page);
+  await button("Desbloquear").click();
+  await button("Restablecer").click();
+  await expect(scale).toHaveValue("100");
+  await button("Pantalla completa").click();
+  await expect(stage).toHaveCSS("height", page.viewportSize()!.height + "px");
+  await button("Salir de pantalla completa").click();
+  await button("Volver").click();
+  await expect(page.locator("body")).toHaveAttribute("data-wake", "released");
+  await expect(page.getByText("0 monedas")).toBeVisible();
+  await expect(page.locator(".hero")).toBeVisible();
+  expect(calls).toEqual([]);
+});
+
+test("Modo calco acepta una foto propia y ofrece Calco en pantalla si se deniega la cámara", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => {
+          throw new DOMException("Sin permiso", "NotAllowedError");
+        },
+      },
+      configurable: true,
+    });
+  });
+  await page.getByRole("button", { name: "Modo calco" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("input[capture]")).toHaveAttribute(
+    "capture",
+    "environment",
+  );
+  const file = page.waitForEvent("filechooser");
+  await dialog.getByText("Subir una foto").click();
+  await (await file).setFiles(wideImage());
+  const image = dialog.getByAltText("Plantilla para calcar");
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  await expect
+    .poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+    .toBe(600);
+  await dialog.getByText("Proyector con cámara").click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "No se pudo abrir la cámara",
+  );
+  await checkFlow(page);
+  await dialog.getByRole("button", { name: "Usar Calco en pantalla" }).click();
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "mediaDevices", { value: undefined });
+  });
+  await dialog.getByText("Proyector con cámara").click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "No se pudo abrir la cámara",
+  );
+  await dialog.getByRole("button", { name: "Usar Calco en pantalla" }).click();
+  await dialog.getByText("Cambiar").click();
+  await dialog.getByRole("button", { name: "Objetos" }).click();
+  await expect(image).toHaveAttribute("src", /skull-sketch.webp$/);
+  await dialog.getByText("Volver").click();
+  await expect(page.getByText("0 monedas")).toBeVisible();
+});
+
+test("Proyector solicita la cámara trasera y detiene todas las pistas al cambiar, salir o recibir permisos tarde", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const data = document.body.dataset;
+    data.stopped = "0";
+    // Simula también las pistas adicionales de la cámara y el permiso pendiente.
+    let requests = 0;
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        async getUserMedia(options: MediaStreamConstraints) {
+          data.options = JSON.stringify(options);
+          requests++;
+          if (requests === 3)
+            await new Promise<void>((resolve) => {
+              document.addEventListener("permitir", () => resolve(), {
+                once: true,
+              });
+            });
+          const tracks = [1, 2].map(() =>
+            Object.assign(new EventTarget(), {
+              stop() {
+                data.stopped = String(Number(data.stopped) + 1);
+              },
+            }),
+          );
+          return { getTracks: () => tracks };
+        },
+      },
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "srcObject", {
+      writable: true,
+      value: null,
+    });
+    HTMLMediaElement.prototype.play = async function () {
+      if (this.srcObject) data.playing = String(requests);
+    };
+  });
+  await page.getByRole("button", { name: "Modo calco" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Rostros" }).click();
+  const camera = dialog.getByRole("button", { name: "Proyector con cámara" });
+  const screen = dialog.getByRole("button", {
+    name: "Calco en pantalla",
+    exact: true,
+  });
+  const body = page.locator("body");
+  await camera.click();
+  await expect(body).toHaveAttribute(
+    "data-options",
+    JSON.stringify({ video: { facingMode: { ideal: "environment" } } }),
+  );
+  await expect(body).toHaveAttribute("data-playing", "1");
+  await expect(
+    dialog.getByText(
+      "Apoya el teléfono sobre un vaso, libros o trípode para calcar sobre el papel",
+    ),
+  ).toBeVisible();
+  await expect(dialog.getByRole("slider")).toHaveCount(3);
+  const zoom = dialog.getByLabel("Zoom de cámara");
+  await expect(zoom).toContainText("1x");
+  await zoom.click();
+  await expect(zoom).toContainText("2x");
+  await expect(dialog.locator("video")).toHaveCSS(
+    "transform",
+    "matrix(2, 0, 0, 2, 0, 0)",
+  );
+  await dialog.getByRole("button", { name: "Voltear" }).click();
+  await dialog.getByRole("button", { name: "Bloquear pantalla" }).click();
+  await checkWidth(page);
+  await dialog.getByRole("button", { name: "Desbloquear" }).click();
+  await screen.click();
+  await expect(body).toHaveAttribute("data-stopped", "2");
+  await camera.click();
+  await expect(body).toHaveAttribute("data-playing", "2");
+  await dialog.getByText("Volver").click();
+  await expect(body).toHaveAttribute("data-stopped", "4");
+  await page.getByRole("button", { name: "Modo calco" }).click();
+  await dialog.getByRole("button", { name: "Rostros" }).click();
+  await camera.click();
+  await screen.click();
+  await page.evaluate(() => document.dispatchEvent(new Event("permitir")));
+  await expect(body).toHaveAttribute("data-stopped", "6");
 });
