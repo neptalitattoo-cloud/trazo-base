@@ -10,8 +10,9 @@ const ctx = canvas.getContext("2d");
 ctx.fillStyle = "white";
 ctx.fillRect(0, 0, 300, 300);
 ctx.strokeStyle = "#333";
+// Pasos distinguibles después de recortar la lámina.
 for (let i = 0; i < 9; i++)
-  ctx.strokeRect((i % 3) * 100 + 20, Math.floor(i / 3) * 100 + 20, 60, 60);
+  ctx.strokeRect((i % 3) * 100 + 20, Math.floor(i / 3) * 100 + 20, 20 + i * 5, 60);
 const sheet = canvas.toBuffer("image/png");
 globalThis.fetch = async (url) => {
   const u = String(url);

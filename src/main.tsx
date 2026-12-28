@@ -1,3 +1,4 @@
+import type { TraceSource } from "./tracing";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -206,7 +207,7 @@ function App() {
     [style, chooseStyle] = useState<DrawingStyle>(drawingStyles[0]),
     [selection, set] = useState<Selection>({ source: art(cat) }),
     [saved, setSaved] = useState(false),
-    [tracing, setTracing] = useState<string>(),
+    [tracing, setTracing] = useState<TraceSource | null>(),
     [settings, setSettings] = useState(false),
     [drawing, view] = useState<Drawing>(),
     [coins, balance] = useState(

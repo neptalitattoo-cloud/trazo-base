@@ -29,9 +29,19 @@ Abre **Estudio de calco** desde **Inicio → Modo calco**, desde **Ver todo** en
 
 Filtra las plantillas por tema o por **Favoritos**. El corazón guarda tanto el dibujo como su referencia en la lista de favoritos del navegador. Toca una plantilla o pulsa **Calcar** en cualquier paso del visor. Elige **Dibujar con cámara** o **Dibujar en pantalla** y cambia de modo cuando quieras. **Volver** te devuelve al paso que estabas viendo. El calco funciona sin monedas y las imágenes se quedan en tu dispositivo.
 
-- En **Calco en pantalla**, pon el papel sobre la pantalla iluminada. Arrastra la imagen para moverla y pellizca para cambiar el tamaño. Puedes girarla, voltearla, ajustar la opacidad y añadir una cuadrícula.
-- En **Proyector con cámara**, coloca el teléfono en un soporte con la cámara trasera apuntando al papel. Pulsa **Zoom** para alternar entre 1x y 2x. Al cambiar al calco en pantalla o salir del proyector, se apaga la cámara.
-- **Pantalla completa** despeja el área de dibujo. **Bloquear pantalla** fija el calco mientras dibujas. Toca **Desbloquear** para volver a los controles.
+Al pulsar **Calcar** en una lámina generada o en un tutorial, el calco se abre en el paso elegido. Las plantillas del Estudio empiezan en el paso 9 para mostrar el dibujo terminado. Usa las flechas o los nueve puntos para cambiar de paso sin perder el encuadre, la opacidad ni el anclaje. Las fotos sueltas se abren sin selector de pasos.
+
+En **Dibujar en pantalla**, pon el papel sobre la pantalla iluminada. Arrastra la imagen para moverla y pellizca para cambiar el tamaño. Puedes girarla, voltearla, ajustar la opacidad y añadir una cuadrícula.
+
+En **Dibujar con cámara**, elige cómo colocar el dibujo.
+
+- **Libre** permite mover el dibujo a mano. Apoya el teléfono en un soporte para mantener el encuadre.
+- **Hoja blanca** busca las cuatro esquinas de una hoja sobre un fondo que contraste. Deja un poco de mesa visible alrededor del papel.
+- **Marcar área** detecta cuatro cruces o puntos de alto contraste. También puedes tocar cuatro esquinas sobre el vídeo, arrastrarlas y pulsar **Fijar área**. Elige detalles visibles cerca de cada esquina. Si una zona es uniforme, aparece **Sin contraste · Área fija**. En ese caso apoya el teléfono o añade marcas y pulsa **Recalibrar**.
+
+Con el dibujo anclado, arrastra o pellizca para ajustar su posición dentro del papel. **Ajustar** muestra la escala y el giro. **Bloquear posición** evita mover el dibujo por accidente y permite seguir cambiando de paso y opacidad. **Zoom** alterna entre 1x y 2x en la cámara. Si tapas una esquina, la aplicación conserva la última posición mientras intenta recuperar el anclaje. Si no lo recupera, deja las esquinas a la vista y pulsa **Recalibrar**.
+
+**Pantalla completa** despeja el área de dibujo y conserva las flechas de paso. **Bloquear pantalla** oculta los controles hasta que toques **Desbloquear**. Al cambiar al calco en pantalla o salir del proyector, se apaga la cámara. Los fotogramas se procesan en el dispositivo.
 
 La cámara, la pantalla completa y la opción de mantener la pantalla encendida dependen del dispositivo y del navegador. Para probar la caché sin conexión usa la compilación de producción en localhost o HTTPS y espera a que termine la primera carga.
 
@@ -52,7 +62,7 @@ VITE_PROXY_URL=https://trazo-base-proxy.neptali-tattoo.workers.dev npm run build
 npx playwright test
 ```
 
-Vitest comprueba las guías, el filtro, el recorte, los adaptadores sin clave y con HTTP simulado, el saldo y el margen. Playwright inicia una vista previa en el puerto 4281 y prueba Chromium de escritorio (1440 × 900), Chromium móvil (390 × 844) y WebKit táctil (1024 × 768). Si existe un ejecutable local en `.cache/webkit`, se utiliza para WebKit en entornos sin bibliotecas de sistema.
+Vitest comprueba las homografías, la detección de hojas y marcas, el seguimiento de parches, las guías, el filtro, el recorte, los adaptadores sin clave y con HTTP simulado, el saldo y el margen. Playwright inicia una vista previa en el puerto 4281 y prueba Chromium de escritorio (1440 × 900), Chromium móvil (390 × 844) y WebKit táctil (1024 × 768). Las pruebas de proyección usan una cámara sintética con `canvas.captureStream()`. Si existe un ejecutable local en `.cache/webkit`, se utiliza para WebKit en entornos sin bibliotecas de sistema. Para instalaciones portátiles en Linux, Playwright también admite complementos locales de GStreamer en `.cache/gstreamer-1.0/plugins`.
 
 El flujo de GitHub Actions en `.github/workflows/deploy.yml` se ejecuta al subir cambios a `main`. Publica `dist/` tras superar las comprobaciones. En el repositorio de destino elige GitHub Actions como origen de Pages. La ruta predeterminada es `/trazo-base/`. Para otro nombre de repositorio define `VITE_BASE` con las dos barras en el entorno de compilación y pruebas.
 
@@ -66,6 +76,7 @@ Para preparar los recursos web de Capacitor ejecuta `VITE_BASE=/ npm run build`.
 - `src/Trace.tsx` permite calcar fotos y dibujos. `src/Templates.tsx` comparte las plantillas y los favoritos entre el Inicio y el Estudio. `src/useTracingDevices.ts` gestiona la cámara, la pantalla completa y la suspensión.
 - `src/Photo.tsx` y `src/crop.ts` permiten desplazar y ampliar la foto sin dejar huecos. El recorte es un JPEG cuadrado de 900 × 900. Se usa el mismo archivo para la generación y la comparación. El original se conserva durante la sesión de edición. Al reabrir un dibujo se parte del recorte guardado.
 - `src/engine.ts` mezcla guías, contornos y rayado en nueve vistas de 720 píxeles para la generación local desde el Paso 2 y el laboratorio. Usa guías por categoría para los seis ejemplos originales y aproxima los bordes de las fotos propias o reencuadradas con segmentos. Los cuatro temas nuevos usan su lámina real para el ejemplo local sin reencuadrar. Las guías son orientativas.
+- `src/ar/surfaceTracker.ts` define `SurfaceTracker` y su implementación web. El seguimiento devuelve esquinas en píxeles de la imagen completa. `src/ar/useSurface.ts` muestrea el vídeo y `src/ar/projection.ts` ajusta la proyección al recorte de la cámara y transforma los gestos al plano del papel. Un adaptador nativo puede implementar el mismo contrato con sus propias muestras.
 - `src/storage.ts` guarda la referencia normalizada y los nueve pasos del visor en IndexedDB. **Mis dibujos** los recupera en el mismo navegador y origen. Al leer los proyectos antiguos, `digital` y `paper` se muestran como **Rostros** sin reescribir los originales. Las demás categorías conservan sus identificadores. Borrar datos del sitio o agotar la cuota afecta a la biblioteca. Los resultados del laboratorio son temporales.
 - `vite.config.ts` genera un trabajador de servicio que activa cada versión en cuanto termina de guardar sus recursos. Las navegaciones e `index.html` consultan la red primero y recurren a la caché sin conexión. Al volver a la aplicación se buscan actualizaciones. Si hay una nueva versión, se recarga al llegar a la pantalla de temas sin diálogos abiertos. Las solicitudes externas quedan fuera de la caché.
 

@@ -1,3 +1,4 @@
+import type { OpenTrace } from "./tracing";
 import {
   useEffect,
   useRef,
@@ -258,7 +259,7 @@ export function Viewer({
   trace,
 }: {
   drawing: Drawing;
-  trace: (src: string) => void;
+  trace: OpenTrace;
 }) {
   const [step, set] = useState(1),
     [scroll, toggle] = useState(false),
@@ -363,7 +364,7 @@ export function Viewer({
             {!vertical && (
               <button
                 className="trace-step"
-                onClick={() => trace(d.frames[step - 1])}
+                onClick={() => trace({ frames: d.frames, step })}
               >
                 <Copy />
                 Calcar
@@ -422,7 +423,10 @@ export function Viewer({
                 setPos={setPos}
               />
               {vertical && (
-                <button className="trace-step" onClick={() => trace(f)}>
+                <button
+                  className="trace-step"
+                  onClick={() => trace({ frames: d.frames, step: i + 1 })}
+                >
                   <Copy />
                   Calcar
                 </button>

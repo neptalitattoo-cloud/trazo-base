@@ -1,3 +1,4 @@
+import type { TraceSource } from "./tracing";
 import { useState } from "react";
 import { Heart } from "lucide-react";
 import { art, categories, type Category } from "./catalog";
@@ -39,7 +40,7 @@ export function Templates({
   items?: Category[];
   photos?: boolean;
   favorites: Favorites;
-  choose: (src: string) => void;
+  choose: (source: TraceSource) => void;
 }) {
   const { frames, retry } = usePracticeSheets();
   return items.map((c) => {
@@ -53,7 +54,15 @@ export function Templates({
           className="template-open"
           aria-label={(failed ? "Reintentar carga de " : "Calcar ") + c.name}
           disabled={!src && !failed}
-          onClick={() => (src ? choose(src) : retry())}
+          onClick={() =>
+            src
+              ? choose(
+                  !photos && steps
+                    ? { frames: steps, step: 9 }
+                    : { frames: [src], step: 1 },
+                )
+              : retry()
+          }
         >
           <div className="art">
             {src && (

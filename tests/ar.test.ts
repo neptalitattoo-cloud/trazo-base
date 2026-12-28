@@ -1,0 +1,325 @@
+import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  computeHomography,
+  cross,
+  coverMapping,
+  distance,
+  homographyToCssMatrix3d,
+  project,
+  rectangle,
+  type Quad,
+  type Point,
+} from "../src/ar/homography";
+import {
+  detectMarks,
+  detectWhitePaper,
+  grayscale,
+  orderCorners,
+  type GrayFrame,
+} from "../src/ar/detection";
+import {
+  capturePatches,
+  consistentMotion,
+  trackPatches,
+} from "../src/ar/patches";
+import { WebSurfaceTracker } from "../src/ar/surfaceTracker";
+import { projectPlane } from "../src/ar/projection";
+import { selectTraceStep } from "../src/tracing";
+import { TraceArtwork, TraceSteps } from "../src/TraceControls";
+
+const skew: Quad = [
+  { x: 52, y: 34 },
+  { x: 263, y: 55 },
+  { x: 278, y: 215 },
+  { x: 26, y: 190 },
+];
+const rotated: Quad = [
+  { x: 81, y: 16 },
+  { x: 274, y: 83 },
+  { x: 226, y: 221 },
+  { x: 33, y: 154 },
+];
+const shift = (q: Quad, dx: number, dy: number) =>
+  q.map(({ x, y }) => ({ x: x + dx, y: y + dy })) as Quad;
+
+function blank(shade: number): GrayFrame {
+  return {
+    width: 320,
+    height: 240,
+    data: new Uint8Array(320 * 240).fill(shade),
+  };
+}
+function paper(q: Quad) {
+  const frame = blank(43);
+  for (let y = 0; y < frame.height; y++)
+    for (let x = 0; x < frame.width; x++) {
+      if (
+        q.every(
+          (p, i) => cross(p, q[(i + 1) % 4], { x: x + 0.5, y: y + 0.5 }) >= 0,
+        )
+      )
+        frame.data[y * frame.width + x] = 214 + Math.floor(x / 12);
+    }
+  return frame;
+}
+function marks(q: Point[], background = 238) {
+  const frame = blank(background);
+  q.forEach(({ x, y }, i) => {
+    for (let dx = -6; dx <= 6; dx++)
+      for (let dy = -6; dy <= 6; dy++) {
+        if (
+          i % 2
+            ? dx * dx + dy * dy <= 20
+            : Math.abs(dx) <= 1 || Math.abs(dy) <= 1
+        )
+          frame.data[(y + dy) * frame.width + x + dx] =
+            background > 100 ? 22 : 235;
+      }
+  });
+  return frame;
+}
+function close(actual: Quad | null, expected: Quad, tolerance = 0.5) {
+  expect(actual).not.toBeNull();
+  actual!.forEach((p, i) =>
+    expect(distance(p, expected[i])).toBeLessThan(tolerance),
+  );
+}
+
+describe("Proyección sobre el papel", () => {
+  it.each([skew, rotated, shift(skew, 900000, 510000)].map((q) => ({ q })))(
+    "reproyecta esquinas, también en la matriz CSS ($q.0.x)",
+    ({ q }) => {
+      const rect = rectangle(1280, 720);
+      const h = computeHomography(rect, q);
+      close(rect.map((p) => project(h, p)) as Quad, q);
+      const css = homographyToCssMatrix3d(h, 1280, 720);
+      expect(css.startsWith("matrix3d(")).toBe(true);
+      const m = css.slice(9, -1).split(",").map(Number);
+      expect(m).toHaveLength(16);
+      close(
+        rect.map(({ x, y }) => {
+          const w = m[3] * x + m[7] * y + m[15];
+          return {
+            x: (m[0] * x + m[4] * y + m[12]) / w,
+            y: (m[1] * x + m[5] * y + m[13]) / w,
+          };
+        }) as Quad,
+        q,
+      );
+    },
+  );
+  it("rechaza esquinas colineales y el cruce del horizonte", () => {
+    expect(() => computeHomography(rectangle(20, 0), skew)).toThrow();
+    expect(() =>
+      computeHomography(skew, [skew[0], ...skew.slice(0, 3)] as Quad),
+    ).toThrow();
+    expect(() =>
+      homographyToCssMatrix3d([1, 0, 0, 0, 1, 0, -0.01, 0, 1], 150, 100),
+    ).toThrow();
+  });
+  it("compensa el recorte cover, el redondeo del canvas y el zoom de cámara", () => {
+    const mapping = coverMapping(
+      { width: 416, height: 234 },
+      { width: 1920, height: 1080 },
+      { width: 390, height: 540 },
+      2,
+    );
+    expect(mapping.toStage({ x: 0, y: 0 })).toEqual({ x: -765, y: -270 });
+    expect(mapping.toStage({ x: 208, y: 117 })).toEqual({ x: 195, y: 270 });
+    const portrait = coverMapping(
+      { width: 231, height: 416 },
+      { width: 1000, height: 1801 },
+      { width: 390, height: 400 },
+      1,
+    );
+    expect(portrait.toStage({ x: 0, y: 0 }).y).toBeCloseTo(-151.195);
+    close(
+      skew.map((p) => portrait.toFrame(portrait.toStage(p))) as Quad,
+      skew,
+      1e-8,
+    );
+  });
+  it("invierte la perspectiva para arrastrar y pellizcar en coordenadas del papel", () => {
+    const stage = { width: 320, height: 240 };
+    const plane = projectPlane(skew, 1.31, stage);
+    const h = computeHomography(rectangle(1, 1), skew);
+    const p = project(h, { x: 0.21, y: 0.83 });
+    const local = plane.toPlane({ x: p.x / 320 - 0.5, y: p.y / 240 - 0.5 });
+    expect(local.x).toBeCloseTo(-0.29);
+    expect(local.y).toBeCloseTo(0.33);
+  });
+});
+
+describe("Detección y estabilidad de la hoja", () => {
+  it("convierte RGBA en luminancia sin mezclar el canal alfa", () => {
+    const frame = grayscale({
+      width: 3,
+      height: 1,
+      data: new Uint8ClampedArray([
+        255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 255, 255,
+      ]),
+    } as ImageData);
+    expect([...frame.data]).toEqual([76, 149, 28]);
+  });
+  it.each(
+    [shift(rectangle(230, 150), 35, 38), skew, rotated].map((q) => ({ q })),
+  )(
+    "extrae TL, TR, BR, BL bajo inclinación, ruido y tinta ($q.0.y)",
+    ({ q }) => {
+      const frame = paper(q);
+      for (let i = 0; i < frame.data.length; i += 257) frame.data[i] = 205;
+      for (let x = 95; x < 205; x++)
+        for (let y = 90; y < 135; y++)
+          if (x % 7 < 3) frame.data[y * 320 + x] = 12;
+      close(detectWhitePaper(frame), q, 3);
+    },
+  );
+  it("descarta escenas uniformes, figuras sin cuatro lados y papel cortado", () => {
+    expect(detectWhitePaper(blank(212))).toBeNull();
+    expect(detectWhitePaper(paper(shift(skew, -45, 0)))).toBeNull();
+    const round = blank(31);
+    for (let i = 0; i < round.data.length; i++)
+      if (Math.hypot((i % 320) - 160, Math.floor(i / 320) - 120) < 85)
+        round.data[i] = 254;
+    expect(detectWhitePaper(round)).toBeNull();
+  });
+  it("confirma, suaviza, mantiene la última pose durante la oclusión y vuelve a anclar", () => {
+    const tracker = new WebSurfaceTracker("paper");
+    const start = paper(skew);
+    expect(tracker.update(start).status).toBe("searching");
+    const first = tracker.update(start);
+    expect(first.status).toBe("anchored");
+    const moved = tracker.update(paper(shift(skew, 6, 0)));
+    const dx = moved.quad![0].x - first.quad![0].x;
+    expect(dx).toBeGreaterThan(0);
+    expect(dx).toBeLessThan(6);
+    const blocked = paper(skew);
+    for (let y = 0; y < 90; y++) blocked.data.fill(42, y * 320, y * 320 + 94);
+    const hold = tracker.update(blocked);
+    expect(hold.status).toBe("holding");
+    expect(hold.quad).toBe(moved.quad);
+    expect(tracker.update(start).status).toBe("anchored");
+    for (let i = 0; i < 10; i++) tracker.update(start);
+    const still = tracker.update(start);
+    expect(tracker.update(start).quad).toBe(still.quad);
+    tracker.reset();
+    expect(tracker.update(start).quad).toBeNull();
+  });
+});
+
+describe("Marcas y seguimiento por correlación normalizada", () => {
+  it("reconoce puntos y cruces de ambas polaridades y ordena los toques", () => {
+    for (const bg of [245, 15]) close(detectMarks(marks(skew, bg)), skew, 1);
+    expect(detectMarks(marks(skew.slice(1)))).toBeNull();
+    expect(orderCorners([skew[3], skew[1], skew[2], skew[0]])).toEqual(skew);
+  });
+  it("sigue los cuatro parches bajo traslación, cambio de luminosidad y perspectiva", () => {
+    const patches = capturePatches(marks(skew), skew);
+    const moved = shift(skew, 11, -7);
+    close(trackPatches(marks(moved, 170), patches, skew), moved);
+    const warped: Quad = [
+      { x: 49, y: 37 },
+      { x: 269, y: 59 },
+      { x: 287, y: 211 },
+      { x: 26, y: 188 },
+    ];
+    close(trackPatches(marks(warped), patches, skew), warped);
+    expect(
+      consistentMotion(skew, [{ x: 119, y: 102 }, skew[1], skew[2], skew[3]]),
+    ).toBe(false);
+  });
+  it("rastrea una imagen completa deformada por perspectiva y descarta un parche intruso", () => {
+    const source = marks(skew);
+    const patches = capturePatches(source, skew);
+    const warped: Quad = [
+      { x: 60, y: 30 },
+      { x: 259, y: 46 },
+      { x: 285, y: 211 },
+      { x: 36, y: 196 },
+    ];
+    const inverse = computeHomography(warped, skew);
+    const frame = blank(238);
+    for (let i = 0; i < frame.data.length; i++) {
+      const p = project(inverse, {
+        x: i % frame.width,
+        y: Math.floor(i / frame.width),
+      });
+      const x = Math.round(p.x),
+        y = Math.round(p.y);
+      if (x >= 0 && x < frame.width && y >= 0 && y < frame.height)
+        frame.data[i] = source.data[y * frame.width + x];
+    }
+    close(trackPatches(frame, patches, skew), warped, 1.5);
+    const stray = marks([{ x: 64, y: 43 }, ...skew.slice(1)]);
+    expect(trackPatches(stray, patches, skew)).toBeNull();
+  });
+  it("rechaza una marca oculta, recupera los parches y avisa si faltan detalles", () => {
+    const tracker = new WebSurfaceTracker("marks");
+    const pose = tracker.anchor(marks(skew), skew);
+    expect(pose.status).toBe("anchored");
+    expect(tracker.update(marks(skew.slice(0, 3)))).toEqual({
+      status: "holding",
+      quad: skew,
+    });
+    expect(tracker.update(marks(shift(skew, 9, -3))).status).toBe("anchored");
+    expect(tracker.anchor(blank(200), skew).status).toBe("untextured");
+  });
+  it.each([true, false])(
+    "recupera las marcas fuera de la ventana local (manual %s)",
+    (manual) => {
+      const tracker = new WebSurfaceTracker("marks");
+      const small = shift(rectangle(150, 120), 34, 43);
+      if (manual) tracker.anchor(marks(small), small);
+      else tracker.update(marks(small));
+      expect(tracker.update(marks(small)).status).toBe("anchored");
+      const moved = shift(small, 71, 20);
+      const frame = marks(moved);
+      for (let i = 0; i < 12; i++) tracker.update(frame);
+      close(tracker.update(frame).quad, moved, 1);
+    },
+  );
+});
+
+describe("Calco por pasos", () => {
+  it("al cambiar 1…9 solo cambia la imagen y se conservan ambos planos", () => {
+    const frames = Array.from({ length: 9 }, (_, i) => "paso-" + (i + 1));
+    const source = { frames, step: 4 };
+    const settings = {
+      position: { x: -0.14, y: 0.26, zoom: 1.55 },
+      angle: 37,
+      flipped: true,
+      opacity: 63,
+      projection: projectPlane(skew, 1.3, { width: 320, height: 240 }).style,
+    };
+    const render = (step: number) =>
+      renderToStaticMarkup(
+        createElement(TraceArtwork, {
+          ...settings,
+          source: selectTraceStep(source, step),
+        }),
+      );
+    const before = render(4);
+    expect(before).toContain("matrix3d(");
+    expect(before).toContain("scaleX(-1) rotate(37deg)");
+    expect(before).toContain("opacity:0.63");
+    for (let i = 1; i <= 9; i++)
+      expect(render(i)).toBe(before.replaceAll("paso-4", "paso-" + i));
+    expect(source.step).toBe(4);
+    expect(selectTraceStep(source, 10)).toBe(source);
+  });
+  it("una foto no tiene navegación de pasos", () => {
+    const source = { frames: ["foto"], step: 1 };
+    expect(
+      renderToStaticMarkup(
+        createElement(TraceSteps, {
+          source,
+          setStep: () => {},
+          compact: false,
+        }),
+      ),
+    ).toBe("");
+    expect(selectTraceStep(source, 2)).toBe(source);
+  });
+});

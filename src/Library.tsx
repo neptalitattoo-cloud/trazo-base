@@ -1,3 +1,4 @@
+import type { OpenTrace } from "./tracing";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
@@ -132,7 +133,7 @@ export function Home({
   setShowAll,
 }: {
   select: (cat: Category) => void;
-  trace: (src: string) => void;
+  trace: OpenTrace;
   active: boolean;
   favorites: Favorites;
   showAll: boolean;
@@ -170,7 +171,7 @@ export function Home({
       </Shelf>
       <button
         className="trace-invite"
-        onClick={() => trace("")}
+        onClick={() => trace(null)}
         aria-label="Modo calco"
       >
         <span>
@@ -189,7 +190,7 @@ export function Home({
           <span className="pencil" />
         </span>
       </button>
-      <Shelf title="Plantillas para calcar" showAll={() => trace("")}>
+      <Shelf title="Plantillas para calcar" showAll={() => trace(null)}>
         <Templates items={templates} favorites={favorites} choose={trace} />
       </Shelf>
       {showAll && (
@@ -309,7 +310,7 @@ export function Gallery({
 }: {
   home: () => void;
   open: (drawing: Drawing) => void;
-  trace: (src: string) => void;
+  trace: OpenTrace;
   saved: boolean;
   switchTab: (saved: boolean) => void;
 }) {
@@ -328,7 +329,7 @@ export function Gallery({
           </button>
         ))}
       </div>
-      <button className="studio-link" onClick={() => trace("")}>
+      <button className="studio-link" onClick={() => trace(null)}>
         <Copy /> Estudio de calco <ArrowRight />
       </button>
       {saved ? (
@@ -381,7 +382,9 @@ export function Gallery({
                         </button>
                         <button
                           disabled={!steps}
-                          onClick={() => steps && trace(steps[8])}
+                          onClick={() =>
+                            steps && trace({ frames: steps, step: 9 })
+                          }
                         >
                           <Copy />
                           Calcar

@@ -1,3 +1,14 @@
+import {
+  Calibration,
+  Corners,
+  SurfaceControls,
+  SurfaceStatus,
+  TraceSteps,
+  TraceArtwork,
+} from "./TraceControls";
+import type { SurfaceMode } from "./ar/surfaceTracker";
+import { useSurface } from "./ar/useSurface";
+import { selectTraceStep, type TraceSource } from "./tracing";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Camera,
@@ -13,8 +24,10 @@ import {
   LockKeyhole,
   LockKeyholeOpen,
   Maximize,
+  Move,
   Minimize,
   RotateCcw,
+  SlidersHorizontal,
   Sun,
   VideoOff,
 } from "lucide-react";
@@ -64,7 +77,7 @@ function Picker({
   localHint,
 }: StudioProps & {
   back: () => void;
-  choose: (src: string) => void;
+  choose: (source: TraceSource) => void;
 }) {
   const [photos, showPhotos] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -95,7 +108,7 @@ function Picker({
       await decode(url);
       if (pending.current === url) {
         pending.current = "";
-        choose(url);
+        choose({ frames: [url], step: 1 });
       }
     } catch {
       URL.revokeObjectURL(url);
@@ -256,11 +269,13 @@ function Range({
   max,
   value,
   set,
+  disabled,
 }: {
   label: string;
   min: number;
   max: number;
   value: number;
+  disabled?: boolean;
   set: (value: number) => void;
 }) {
   const display = value + (label === "Girar" ? "°" : "%");
@@ -269,6 +284,7 @@ function Range({
       {label}
       <input
         type="range"
+        disabled={disabled}
         min={min}
         max={max}
         value={value}
@@ -283,14 +299,16 @@ function Range({
 
 function Workspace({
   initialCamera,
-  src,
+  source,
+  setStep,
   back,
   change,
   locked,
   setLocked,
 }: {
   initialCamera: boolean;
-  src: string;
+  source: TraceSource;
+  setStep: (step: number) => void;
   back: () => void;
   change: () => void;
   locked: boolean;
@@ -303,13 +321,39 @@ function Workspace({
   const [flipped, setFlipped] = useState(false);
   const [opacity, setOpacity] = useState(initialCamera ? 55 : 100);
   const [zoom, setZoom] = useState(1);
+  const [mode, setMode] = useState<SurfaceMode | null>(null);
+  const [fixed, setFixed] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   const { video, unavailable } = useTracingDevices(camera);
   const { workspace, expanded, toggle } = useFullScreen();
-  const gestures = usePhotoGestures(setPosition, transformReference);
+  const surface = useSurface(video, unavailable ? null : mode, zoom);
+  const { plane, marking } = surface;
+  const gestures = usePhotoGestures(setPosition, transformReference, plane);
+  const movable =
+    !unavailable && !locked && !fixed && !marking && (!mode || !!plane);
+  const calibrating = !!mode && !plane;
+  const { frames } = source;
 
+  // Prepara los pasos sin sustituir el plano ni reiniciar la cámara al navegar.
+  useEffect(() => {
+    if (frames.length === 9)
+      frames.forEach((src) => {
+        const img = new Image();
+        img.src = src;
+        void img.decode().catch(() => {});
+      });
+  }, [frames]);
+
+  function changeSurface(next: SurfaceMode | null) {
+    if (mode === next) return;
+    setMode(next);
+    setAdjusting(false);
+    setFixed(false);
+  }
   function switchMode(project: boolean) {
     if (camera === project) return;
     setCamera(project);
+    changeSurface(null);
     setZoom(1);
     setOpacity(project ? 55 : 100);
   }
@@ -327,24 +371,20 @@ function Workspace({
       Bloquear pantalla
     </button>
   );
-  const { x, y, zoom: scale } = position;
+  const scale = position.zoom;
+  const steps = (
+    <TraceSteps source={source} setStep={setStep} compact={expanded} />
+  );
   return (
     <div
       className={
-        "trace-room" + (locked ? " locked" : "") + (expanded ? " expanded" : "")
+        "trace-room" +
+        (camera ? " camera-room" : "") +
+        (locked ? " locked" : "") +
+        (expanded ? " expanded" : "")
       }
       ref={workspace}
     >
-      {camera && (
-        <video
-          ref={video}
-          className="live"
-          muted
-          playsInline
-          autoPlay
-          style={{ transform: `scale(${zoom})` }}
-        />
-      )}
       {!expanded && (
         <div className="trace-top">
           <div className="trace-heading">
@@ -366,139 +406,232 @@ function Workspace({
               Proyector con cámara
             </button>
           </div>
-          <p className="trace-tip">
-            {camera ? (
-              "Apoya el teléfono sobre un vaso, libros o trípode para calcar sobre el papel"
-            ) : (
-              <>
-                <Sun />
-                Sube el brillo de tu pantalla y coloca el papel encima
-              </>
-            )}
-          </p>
+          {camera ? (
+            !unavailable && (
+              <SurfaceControls
+                mode={mode}
+                change={changeSurface}
+                surface={surface}
+              />
+            )
+          ) : (
+            <p className="trace-tip">
+              <Sun />
+              Sube el brillo de tu pantalla y coloca el papel encima
+            </p>
+          )}
         </div>
       )}
-      {unavailable ? (
-        <div className="camera-error" role="alert">
-          <VideoOff />
-          <h2>No se pudo abrir la cámara</h2>
-          <p>
-            Comprueba que tienes una cámara disponible y que el navegador tiene
-            permiso para usarla.
-          </p>
-          <button
-            className="primary"
-            onClick={() => {
-              setLocked(false);
-              switchMode(false);
-            }}
-          >
-            Usar Calco en pantalla
-          </button>
-        </div>
-      ) : (
-        <>
-          <div
-            className="trace-stage"
-            {...gestures}
-            onPointerDown={locked ? undefined : gestures.onPointerDown}
-            onPointerMove={locked ? undefined : gestures.onPointerMove}
-            role="group"
-            aria-label="Imagen para calcar"
-            tabIndex={locked ? -1 : 0}
-            onKeyDown={(e) => {
-              if (locked) return;
-              const dx =
-                e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-              const dy =
-                e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-              if (!dx && !dy) return;
-              e.preventDefault();
-              setPosition(
-                transformReference(position, scale, centered, {
-                  x: dx / 100,
-                  y: dy / 100,
-                }),
-              );
-            }}
-          >
-            <img
-              src={src}
-              draggable={false}
-              alt="Plantilla para calcar"
-              style={{
-                opacity: opacity / 100,
-                transform: `translate(${x * 100}%, ${y * 100}%) scale(${scale}) scaleX(${flipped ? -1 : 1}) rotate(${angle}deg)`,
+      <div
+        ref={surface.stage}
+        className={
+          "trace-stage" +
+          (camera ? " with-camera" : "") +
+          (marking ? " marking" : mode === "paper" ? " paper" : "")
+        }
+        {...gestures}
+        onPointerDown={
+          marking && !locked
+            ? (e) => {
+                if (e.button === 0 && e.isPrimary)
+                  surface.putPoint(e.clientX, e.clientY);
+              }
+            : movable
+              ? gestures.onPointerDown
+              : undefined
+        }
+        onPointerMove={movable ? gestures.onPointerMove : undefined}
+        role="group"
+        aria-label="Imagen para calcar"
+        tabIndex={movable ? 0 : -1}
+        onKeyDown={(e) => {
+          if (!movable) return;
+          const dx =
+            e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+          const dy = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+          if (!dx && !dy) return;
+          e.preventDefault();
+          setPosition(
+            transformReference(position, scale, centered, {
+              x: dx / 100,
+              y: dy / 100,
+            }),
+          );
+        }}
+      >
+        {camera && (
+          <video
+            ref={video}
+            className="live"
+            muted
+            playsInline
+            autoPlay
+            style={{ transform: `scale(${zoom})` }}
+          />
+        )}
+        {unavailable ? (
+          <div className="camera-error" role="alert">
+            <VideoOff />
+            <h2>No se pudo abrir la cámara</h2>
+            <p>
+              Comprueba que tienes una cámara disponible y que el navegador
+              tiene permiso para usarla.
+            </p>
+            <button
+              className="primary"
+              onClick={() => {
+                setLocked(false);
+                switchMode(false);
               }}
-            />
+            >
+              Usar Calco en pantalla
+            </button>
           </div>
-          {grid && <div className="trace-grid" aria-hidden="true" />}
+        ) : (
+          <>
+            {!calibrating && (
+              <TraceArtwork
+                source={source}
+                angle={angle}
+                position={position}
+                flipped={flipped}
+                opacity={opacity}
+                projection={plane?.style}
+              />
+            )}
+            {marking && <Corners surface={surface} />}
+            {grid && !camera && (
+              <div className="trace-grid" aria-hidden="true" />
+            )}
+          </>
+        )}
+      </div>
+      {locked && mode && !expanded && !unavailable && (
+        <div className="trace-compact">
+          <SurfaceStatus surface={surface} />
+        </div>
+      )}
+      {!unavailable && (
+        <>
           {expanded ? (
-            <div className="trace-floating">
-              <button aria-label="Salir de pantalla completa" onClick={toggle}>
-                <Minimize />
-              </button>
-              {lock}
-            </div>
+            <>
+              <div className="trace-compact">
+                {steps}
+                {mode && <SurfaceStatus surface={surface} />}
+              </div>
+              <div className="trace-floating">
+                <button
+                  aria-label="Salir de pantalla completa"
+                  onClick={toggle}
+                >
+                  <Minimize />
+                </button>
+                {lock}
+              </div>
+            </>
           ) : (
             <div className="trace-tools">
-              <div className="trace-sliders">
-                <Range
-                  label="Opacidad"
-                  min={10}
-                  max={100}
-                  value={opacity}
-                  set={setOpacity}
-                />
-                <Range
-                  label="Escala"
-                  min={50}
-                  max={200}
-                  value={Math.round(scale * 100)}
-                  set={(v) =>
-                    setPosition(transformReference(position, v / 100))
-                  }
-                />
-                <Range
-                  label="Girar"
-                  min={-180}
-                  max={180}
-                  value={angle}
-                  set={setAngle}
-                />
-              </div>
-              <div className="trace-actions">
-                <button
-                  aria-pressed={flipped}
-                  onClick={() => setFlipped(!flipped)}
-                >
-                  <FlipHorizontal />
-                  Voltear
-                </button>
-                {camera ? (
-                  <button
-                    aria-label="Zoom de cámara"
-                    aria-pressed={zoom === 2}
-                    onClick={() => setZoom(zoom === 1 ? 2 : 1)}
+              {steps}
+              {calibrating ? (
+                <Calibration surface={surface} />
+              ) : (
+                <>
+                  <div className="trace-sliders">
+                    <Range
+                      label="Opacidad"
+                      min={10}
+                      max={100}
+                      value={opacity}
+                      set={setOpacity}
+                    />
+                    {(!mode || adjusting) && (
+                      <>
+                        <Range
+                          label="Escala"
+                          min={50}
+                          max={200}
+                          value={Math.round(scale * 100)}
+                          disabled={fixed}
+                          set={(v) =>
+                            setPosition(transformReference(position, v / 100))
+                          }
+                        />
+                        <Range
+                          label="Girar"
+                          min={-180}
+                          max={180}
+                          value={angle}
+                          disabled={fixed}
+                          set={setAngle}
+                        />
+                      </>
+                    )}
+                  </div>
+                  <div
+                    className={
+                      "trace-actions" + (mode ? " anchored-tools" : "")
+                    }
                   >
-                    <b>{zoom}x</b>Zoom
-                  </button>
-                ) : (
-                  <button aria-pressed={grid} onClick={() => setGrid(!grid)}>
-                    <Grid3X3 />
-                    Cuadrícula
-                  </button>
-                )}
-                <button onClick={toggle}>
-                  <Maximize />
-                  Pantalla completa
-                </button>
-                <button onClick={reset}>
-                  <RotateCcw />
-                  Restablecer
-                </button>
-              </div>
-              {lock}
+                    {mode && (
+                      <button
+                        aria-label="Ajustar encuadre"
+                        aria-expanded={adjusting}
+                        disabled={fixed}
+                        onClick={() => setAdjusting(!adjusting)}
+                      >
+                        <SlidersHorizontal />
+                        Ajustar
+                      </button>
+                    )}
+                    <button
+                      disabled={fixed}
+                      aria-pressed={flipped}
+                      onClick={() => setFlipped(!flipped)}
+                    >
+                      <FlipHorizontal />
+                      Voltear
+                    </button>
+                    {camera ? (
+                      <button
+                        aria-label="Zoom de cámara"
+                        aria-pressed={zoom === 2}
+                        onClick={() => setZoom(zoom === 1 ? 2 : 1)}
+                      >
+                        <b>{zoom}x</b>Zoom
+                      </button>
+                    ) : (
+                      <button
+                        aria-pressed={grid}
+                        onClick={() => setGrid(!grid)}
+                      >
+                        <Grid3X3 />
+                        Cuadrícula
+                      </button>
+                    )}
+                    <button onClick={toggle}>
+                      <Maximize />
+                      Pantalla completa
+                    </button>
+                    <button disabled={fixed} onClick={reset}>
+                      <RotateCcw />
+                      Restablecer
+                    </button>
+                  </div>
+                  <div className="trace-locks">
+                    {mode && (
+                      <button
+                        className="position-lock"
+                        aria-pressed={fixed}
+                        onClick={() => setFixed(!fixed)}
+                      >
+                        {fixed ? <LockKeyholeOpen /> : <Move />}
+                        {fixed ? "Ajustar posición" : "Bloquear posición"}
+                      </button>
+                    )}
+                    {lock}
+                  </div>
+                </>
+              )}
             </div>
           )}
           {locked && (
@@ -524,11 +657,12 @@ export function Trace({
   create,
   localHint,
 }: StudioProps & {
-  initial: string;
+  initial: TraceSource | null;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [src, setSrc] = useState(initial);
+  const [source, setSource] = useState(initial);
+  const src = source?.frames[source.step - 1] ?? "";
   const [locked, setLocked] = useState(false);
   const [stage, setStage] = useState<"picker" | "method" | "workspace">(
     initial ? "method" : "picker",
@@ -552,7 +686,7 @@ export function Trace({
   function back() {
     if (stage === "picker" && src) setStage("workspace");
     else if (stage === "method" && fromPicker) {
-      setSrc("");
+      setSource(null);
       setStage("picker");
     } else close();
   }
@@ -572,8 +706,8 @@ export function Trace({
           localHint={localHint}
           favorites={favorites}
           back={back}
-          choose={(url) => {
-            setSrc(url);
+          choose={(next) => {
+            setSource(next);
             setFromPicker(true);
             setStage("method");
           }}
@@ -592,7 +726,8 @@ export function Trace({
           initialCamera={camera}
           locked={locked}
           setLocked={setLocked}
-          src={src}
+          source={source!}
+          setStep={(step) => setSource(selectTraceStep(source!, step))}
           back={back}
           change={() => setStage("picker")}
         />

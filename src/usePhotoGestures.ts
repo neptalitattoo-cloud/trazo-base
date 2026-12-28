@@ -14,8 +14,15 @@ function point(e: PointerEvent<HTMLElement>) {
   };
 }
 
-function gesture(points: Map<number, Point>, aspect: number) {
-  const [a, b = a] = points.values();
+type Plane = { aspect: number; toPlane: (point: Point) => Point };
+function gesture(
+  points: Map<number, Point>,
+  aspect: number,
+  plane?: Plane | null,
+) {
+  const [first, second = first] = points.values();
+  const a = plane ? plane.toPlane(first) : first;
+  const b = plane ? plane.toPlane(second) : second;
   return {
     center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
     distance: Math.hypot((a.x - b.x) * aspect, a.y - b.y),
@@ -26,6 +33,7 @@ function gesture(points: Map<number, Point>, aspect: number) {
 export function usePhotoGestures(
   update: Dispatch<SetStateAction<Crop>>,
   transform: (prev: Crop, scale: number, from: Point, to: Point) => Crop,
+  plane?: Plane | null,
 ) {
   const points = useRef(new Map<number, Point>()).current;
   function end(e: PointerEvent<HTMLElement>) {
@@ -40,11 +48,23 @@ export function usePhotoGestures(
     onPointerMove(e: PointerEvent<HTMLElement>) {
       if (!points.has(e.pointerId)) return;
       // En el calco el marco puede ser rectangular. Mide los dos ejes en la misma unidad.
-      const aspect = e.currentTarget.clientWidth / e.currentTarget.clientHeight;
-      const before = gesture(points, aspect);
+      const aspect =
+        plane?.aspect ??
+        e.currentTarget.clientWidth / e.currentTarget.clientHeight;
+      const before = gesture(points, aspect, plane);
       points.set(e.pointerId, point(e));
-      const after = gesture(points, aspect);
+      const after = gesture(points, aspect, plane);
       const scale = before.distance ? after.distance / before.distance : 1;
+      if (
+        ![
+          scale,
+          before.center.x,
+          before.center.y,
+          after.center.x,
+          after.center.y,
+        ].every(Number.isFinite)
+      )
+        return;
       update((prev) =>
         transform(prev, prev.zoom * scale, before.center, after.center),
       );

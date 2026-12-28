@@ -459,3 +459,327 @@
     padding: 0 14px;
   }
 }
+
+.trace-stage {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.with-camera {
+  overflow: hidden;
+  background: #282936;
+}
+.camera-error {
+  border-radius: 22px;
+  background: #fffefa;
+  max-height: 100%;
+  margin: 12px;
+}
+.trace-plane {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transform-origin: 0 0;
+}
+.trace-plane.projected {
+  overflow: hidden;
+  will-change: transform;
+}
+.trace-stage.paper .trace-plane.projected {
+  mix-blend-mode: multiply;
+}
+.trace-steps,
+.trace-dots,
+.trace-locks,
+.surface-modes,
+.surface-actions,
+.surface-status,
+.surface-help {
+  display: flex;
+  align-items: center;
+}
+.trace-steps {
+  color: #304ac7;
+  border-radius: 16px;
+  background: #eff2ff;
+  padding-inline: 3px 8px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 4px;
+}
+.trace-steps strong {
+  white-space: nowrap;
+}
+.trace-steps > button {
+  min-width: 38px;
+}
+.trace-dots {
+  margin-left: auto;
+  width: min(58%, 260px);
+}
+.trace-dots button {
+  min-width: 0;
+  flex: 1;
+  border-radius: 10px;
+}
+.trace-dots button::after {
+  content: "";
+  background: #b0bce9;
+  width: 7px;
+  height: 7px;
+  border-radius: 6px;
+}
+.trace-dots button:hover::after,
+.trace-dots button[aria-current]::after {
+  background: var(--blue);
+  width: 14px;
+  height: 9px;
+}
+.trace-compact {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.trace-compact .surface-status {
+  margin-inline: auto;
+}
+.trace-compact .trace-steps {
+  border-radius: 24px;
+  padding-inline: 5px;
+  box-shadow: 0 2px 12px #24243422;
+}
+.locked .trace-compact .trace-steps {
+  visibility: hidden;
+}
+.trace-locks {
+  gap: 8px;
+}
+.trace-locks > button {
+  flex: 1;
+  font-size: 15px;
+}
+.position-lock {
+  color: #304ac7;
+  background: #e9edff;
+  min-height: 48px;
+}
+.position-lock[aria-pressed="true"] {
+  background: #e0f3e8;
+  color: #196243;
+}
+.trace-locks:has(.position-lock) button {
+  font-size: 14px;
+  padding: 4px;
+  gap: 5px;
+  line-height: 1.15;
+}
+.trace-locks svg {
+  width: 18px;
+}
+.surface-modes {
+  gap: 4px;
+  padding-top: 2px;
+}
+.surface-modes button {
+  flex: 1;
+  border-radius: 24px;
+  color: #565868;
+  font-size: 14px;
+  min-height: 40px;
+  white-space: nowrap;
+}
+.surface-modes button[aria-pressed="true"] {
+  color: white;
+  background: var(--blue);
+}
+.surface-actions {
+  gap: 4px;
+  min-height: 46px;
+}
+.surface-actions button {
+  gap: 4px;
+  padding-inline: 5px;
+  color: #304ac7;
+  font-size: 13px;
+}
+.surface-actions svg {
+  width: 16px;
+}
+.surface-status {
+  min-height: 28px;
+  padding: 5px 10px;
+  gap: 7px;
+  line-height: 1.12;
+  border-radius: 18px;
+  background: #fff0cd;
+  color: #754509;
+  font-size: 13px;
+  font-weight: 650;
+  margin-right: auto;
+}
+.surface-status::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.surface-status[data-state="anchored"] {
+  background: #ddf4e7;
+  color: #16643c;
+}
+.surface-help {
+  min-height: 162px;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: #faf6eb;
+}
+.surface-help > svg {
+  color: var(--blue);
+  width: 30px;
+  height: 30px;
+}
+.surface-help p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.32;
+}
+.surface-help button.primary {
+  min-width: 100px;
+  width: auto;
+  margin: 0;
+  font-size: 14px;
+  padding: 5px;
+  gap: 3px;
+}
+.marking {
+  cursor: crosshair;
+}
+.surface-guide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  stroke: #fff;
+  filter: drop-shadow(0 1px 2px #1c3fbf);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  fill: #3e59dd19;
+}
+.surface-corner,
+.surface-corner:hover {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  cursor: move;
+  background: radial-gradient(
+    circle,
+    var(--blue) 0 40%,
+    white 42% 48%,
+    transparent 50%
+  );
+  color: white;
+  font-size: 13px;
+  touch-action: none;
+  transition: none;
+}
+.surface-corner:hover {
+  color: white;
+  background-color: #3e59dd36;
+}
+@media (max-width: 355px) {
+  .trace-locks:has(.position-lock) button,
+  .surface-status,
+  .surface-actions button,
+  .surface-modes button {
+    font-size: 12px;
+  }
+  .surface-actions button svg {
+    display: none;
+  }
+  .trace-steps > button {
+    min-width: 32px;
+  }
+}
+@media (max-height: 700px) {
+  .trace-tools {
+    overflow: auto;
+    max-height: 42dvh;
+  }
+  .trace-sliders label,
+  .trace-sliders input {
+    min-height: 32px;
+  }
+  .surface-help {
+    min-height: 154px;
+  }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .trace-tools {
+    max-height: none;
+  }
+  .surface-actions button svg {
+    display: none;
+  }
+}
+
+.trace-actions.anchored-tools {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 1.15fr 1.1fr;
+}
+.anchored-tools button {
+  font-size: clamp(10px, 2.95vw, 12px);
+  padding-inline: 1px;
+}
+.anchored-tools button[aria-expanded="true"] {
+  background: #e9edff;
+  color: #304ac7;
+}
+@media (min-width: 900px) and (min-height: 561px) {
+  .camera-room:not(.expanded) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(346px, 34vw, 420px);
+    grid-template-areas: "image mode" "image tools";
+    grid-template-rows: auto minmax(0, 1fr);
+    background: #fffefa;
+  }
+  .camera-room:not(.expanded) .trace-top {
+    grid-area: mode;
+    padding-top: 18px;
+  }
+  .camera-room:not(.expanded) .trace-stage {
+    grid-area: image;
+  }
+  .camera-room:not(.expanded) .trace-tools {
+    grid-area: tools;
+    align-self: center;
+    max-height: 100%;
+    overflow: auto;
+    border: 0;
+    padding-block: 16px;
+  }
+  .camera-room:not(.expanded) .trace-steps {
+    margin-bottom: 20px;
+  }
+  .camera-room:not(.expanded) .trace-actions {
+    margin-block: 14px;
+  }
+  .camera-room:not(.expanded) .trace-heading h1 {
+    font-size: 26px;
+  }
+  .camera-room:not(.expanded) .trace-locks {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
