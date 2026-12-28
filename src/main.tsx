@@ -1,20 +1,19 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowLeft,
   ArrowRight,
   Settings,
   Coins,
   FolderOpen,
-  PenTool,
-  Sparkles,
+  Pencil,
+  ChevronDown,
   FlaskConical,
   Check,
 } from "lucide-react";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/fraunces";
 import "./style.css";
-import { categories, art, type Category } from "./catalog";
+import { categories, categoryFor, art, type Category } from "./catalog";
 import {
   restoreKeys,
   request,
@@ -23,19 +22,18 @@ import {
   saveProxy,
   cleanProxyUrl,
   usesProxy,
-  proxyProvider,
-  proxyLabel,
   type Outcome,
   type Proxy,
 } from "./providers";
 import { charge, packs, simulated } from "./billing";
 import { all, save, type Drawing } from "./storage";
-import { Photo, Viewer, Modal } from "./components";
+import { Viewer, Modal } from "./components";
 import { Lab, storageKey } from "./Lab";
-import { normalize } from "./engine";
+import { Photo, activePhoto, type Selection } from "./Photo";
+import { centered } from "./crop";
 function Card({ cat, open }: { cat: Category; open: () => void }) {
   return (
-    <button className={"card " + cat.id} onClick={open}>
+    <button className={"card " + cat.id} aria-label={cat.name} onClick={open}>
       <div className="art">
         <svg viewBox="0 0 340 190" aria-hidden="true">
           <circle cx="170" cy="94" r="77" />
@@ -78,11 +76,10 @@ function ProxySettings({
     [note, setNote] = useState("");
   return (
     <fieldset className="proxy">
-      <h3>Servidor de IA (proxy)</h3>
+      <h3>Servidor de IA</h3>
       <p>
-        Con la URL del servidor, «IA paso a paso» genera con Nano Banana 3 sin
-        escribir claves en este dispositivo. Una clave escrita en el laboratorio
-        tiene prioridad.
+        El proxy usa Nano Banana 3 por defecto. Si introduces una clave en el
+        laboratorio, tendrá prioridad.
       </p>
       <label>
         URL del servidor
@@ -117,8 +114,12 @@ function ProxySettings({
             const next = { url: clean, access: access.trim() };
             saveProxy(next);
             update(readProxy());
-            setUrl(clean);
-            setNote(clean ? "Servidor guardado." : "Sin servidor: se usa la demo local.");
+            setUrl(readProxy().url);
+            setNote(
+              clean
+                ? "Servidor guardado."
+                : "Se usará el servidor predeterminado.",
+            );
           }}
         >
           Guardar servidor
@@ -126,13 +127,13 @@ function ProxySettings({
         <button
           onClick={() => {
             saveProxy({ url: "", access: "" });
-            setUrl("");
+            setUrl(readProxy().url);
             setAccess("");
             update(readProxy());
-            setNote("Servidor borrado.");
+            setNote("Servidor predeterminado restaurado.");
           }}
         >
-          Borrar servidor
+          Restablecer
         </button>
       </div>
       <p role="status">
@@ -144,17 +145,93 @@ function ProxySettings({
     </fieldset>
   );
 }
+const screens = ["home", "photo", "viewer"] as const;
+type Screen = (typeof screens)[number];
+
+function Progress({
+  screen,
+  go,
+  busy,
+}: {
+  screen: Screen;
+  go: (s: Screen) => void;
+  busy: boolean;
+}) {
+  const current = screens.indexOf(screen);
+  return (
+    <ol className="progress" aria-label="Cómo dibujar">
+      {["Tema", "Tu foto", "Dibujo"].map((label, i) => {
+        const done = i < current;
+        const content = (
+          <>
+            <span>{done ? <Check /> : i + 1}</span>
+            {label}
+          </>
+        );
+        return (
+          <li key={label} aria-current={i === current ? "step" : undefined}>
+            {done ? (
+              <button
+                disabled={busy}
+                onClick={() => go(screens[i])}
+                aria-label={i === 0 ? "Cambiar tema" : "Cambiar foto"}
+              >
+                {content}
+              </button>
+            ) : (
+              content
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function useUpdates(atHome: boolean) {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+    const sw = navigator.serviceWorker;
+    let controlled = !!sw.controller;
+    function changed() {
+      if (controlled) setAvailable(true);
+      controlled = true;
+    }
+    function check() {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void sw.ready
+          .then((registration) => registration.update())
+          .catch(() => {});
+      }
+    }
+    sw.addEventListener("controllerchange", changed);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      sw.removeEventListener("controllerchange", changed);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
+  // No interrumpir una foto, un dibujo ni un diálogo abierto.
+  useEffect(() => {
+    if (available && atHome) window.location.reload();
+  }, [available, atHome]);
+}
+
 function App() {
-  const [screen, page] = useState("home"),
+  const [screen, page] = useState<Screen>("home"),
     [modal, open] = useState(""),
     [cat, choose] = useState(categories[0]),
-    [src, set] = useState(""),
+    [selection, set] = useState<Selection>({ source: art(cat) }),
     [drawings, list] = useState<Drawing[]>([]),
     [drawing, view] = useState<Drawing>(),
     [coins, balance] = useState(
       Number(localStorage.getItem("trazo.saldo")) || 0,
     ),
-    [ai, mode] = useState(false),
+    [local, setLocal] = useState(
+      () => localStorage.getItem("trazo.local") === "1",
+    ),
+    [online, setOnline] = useState(navigator.onLine),
     [provider, index] = useState(0),
     [fail, simulate] = useState(false),
     [busy, wait] = useState(false),
@@ -169,14 +246,24 @@ function App() {
       return restoreKeys(keys);
     }),
     [proxy, setProxy] = useState<Proxy>(readProxy);
-  const p = providers[ai ? provider : 3];
-  const proxied = ai && usesProxy(p, proxy);
+  useUpdates(screen === "home" && !modal);
+  useEffect(() => {
+    const sync = () => setOnline(navigator.onLine);
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
+  const localOnly = local || !online;
+  const selected = providers[provider];
   function change(delta: number) {
     const value = Number(localStorage.getItem("trazo.saldo") || 0) + delta;
     localStorage.setItem("trazo.saldo", String(value));
     balance(value);
   }
-  function go(s: string) {
+  function go(s: Screen) {
     page(s);
     open("");
     msg("");
@@ -184,48 +271,50 @@ function App() {
   }
   function select(c: Category) {
     choose(c);
-    set(art(c));
-    mode(false);
+    set({ source: art(c) });
     go("photo");
   }
-  async function create() {
-    if (ai && !coins) {
+  async function create(useLocal: boolean) {
+    const p = useLocal ? providers[3] : selected;
+    if (!useLocal && !coins) {
       open("shop");
       return;
     }
     wait(true);
     msg("");
     async function process() {
-      const photo = await normalize(src),
+      const photo = await activePhoto(selection),
         outcome: Outcome = {},
-        frames = await generate(p, request(photo, cat), fail, proxy, outcome);
+        frames = await generate(
+          p,
+          request(photo, cat, !!selection.framed),
+          fail,
+          proxy,
+          outcome,
+        );
       const d = {
         id: Date.now(),
         photo,
         frames,
         cat: cat.id,
-        source: !ai
-          ? "Vista local"
-          : outcome.via === "fal" || outcome.via === "openai"
-            ? proxyLabel(outcome.via)
-            : p.name + (p.key ? "" : " · Demo"),
+        source: outcome.source ?? p.name,
       };
       await save(d);
       view(d);
       go("viewer");
     }
     try {
-      if (ai) await charge(coins, change, process);
+      if (!useLocal) await charge(coins, change, process);
       else await process();
     } catch (e) {
-      const why =
-        proxied && e instanceof Error && /^Error \d|^No se pudo conectar|^El servidor/.test(e.message)
-          ? " " + e.message
-          : "";
+      const denied = e instanceof Error && /^Error (401|403)\b/.test(e.message);
       msg(
-        ai
-          ? "No se pudo completar el dibujo. Se devolvió 1 moneda." + why
-          : "No se pudo generar o guardar el dibujo. Comprueba el espacio disponible.",
+        useLocal
+          ? "No se pudo guardar el dibujo. Comprueba el espacio disponible."
+          : (denied
+              ? "Revisa tu acceso en Ajustes."
+              : "No se pudo crear el dibujo. Vuelve a intentarlo.") +
+              " Se devolvió 1 moneda.",
       );
     } finally {
       wait(false);
@@ -278,6 +367,7 @@ function App() {
         </nav>
       </header>
       <main>
+        <Progress screen={screen} busy={busy} go={go} />
         {screen === "home" ? (
           <>
             <div className="hero">
@@ -297,7 +387,6 @@ function App() {
                   </svg>
                 </span>
               </h1>
-              <p>Dibujo paso a paso con formas y esquema</p>
             </div>
             <section className="grid">
               {categories.map((c) => (
@@ -305,87 +394,57 @@ function App() {
               ))}
             </section>
           </>
-        ) : (
-          <>
-            <button
-              className="back"
-              disabled={busy}
-              onClick={() => go(screen === "viewer" ? "photo" : "home")}
+        ) : screen === "photo" ? (
+          <fieldset disabled={busy} className="photo-page">
+            <Photo
+              cat={cat}
+              selection={selection}
+              set={(s) => {
+                set(s);
+                msg("");
+              }}
+              showTitle
             >
-              <ArrowLeft />
-              {screen === "viewer" ? "Cambiar foto" : "Categorías"}
-            </button>
-            {screen === "photo" ? (
-              <>
-                <h1>Elige foto o ejemplo</h1>
-                <p>{cat.name}</p>
-                <fieldset disabled={busy} className="setup">
-                  <Photo cat={cat} src={src} set={set} />
-                  <div>
-                    {[false, true].map((a) => (
-                      <button
-                        key={String(a)}
-                        className="option"
-                        aria-pressed={a === ai}
-                        onClick={() => {
-                          mode(a);
-                          msg("");
-                        }}
-                      >
-                        {a ? <Sparkles /> : <PenTool />}
-                        <div>
-                          {a ? "IA paso a paso" : "Vista local"}
-                          <small>
-                            {a ? "1 moneda" : "Gratis, sin conexión"}
-                          </small>
-                        </div>
-                        {a === ai && <Check />}
-                      </button>
-                    ))}
-                    {ai && (
-                      <>
-                        <select
-                          aria-label="Proveedor"
-                          value={provider}
-                          onChange={(e) => index(+e.target.value)}
-                        >
-                          {providers.slice(0, 3).map((a, i) => (
-                            <option value={i} key={i}>
-                              {a.name}
-                            </option>
-                          ))}
-                        </select>
-                        <p>
-                          {p.key
-                            ? "API real · Se enviará tu foto y pueden aplicarse cargos."
-                            : proxied
-                              ? "Servidor de IA · " +
-                                proxyLabel(proxyProvider(p.name)) +
-                                " · Se enviará tu foto al servidor."
-                              : "Demo sin clave · Simulación local"}
-                        </p>
-                      </>
-                    )}
-                    <button
-                      disabled={!p.model}
-                      className="primary"
-                      onClick={create}
-                    >
-                      {busy ? "Generando…" : "Generar paso a paso"}
-                      <ArrowRight />
-                    </button>
-                    {error && <p role="alert">{error}</p>}
-                  </div>
-                </fieldset>
-              </>
-            ) : (
-              drawing && <Viewer drawing={drawing} />
-            )}
-          </>
+              <button
+                disabled={!localOnly && !selected.model}
+                className="primary"
+                onClick={() => create(localOnly)}
+              >
+                {busy ? "Preparando tu dibujo…" : "Crear mi dibujo paso a paso"}
+                {!busy && <ArrowRight />}
+              </button>
+              <p className="price">
+                {localOnly ? (
+                  "Gratis · Tu foto se queda en este dispositivo"
+                ) : (
+                  <>
+                    <Coins />1 moneda ·{" "}
+                    {selected.key
+                      ? "Se enviará tu foto. Puede haber cargos."
+                      : usesProxy(selected, proxy)
+                        ? "Se enviará tu foto para crear el dibujo"
+                        : "Prueba en este dispositivo"}
+                  </>
+                )}
+              </p>
+              {!localOnly && (
+                <button className="secondary" onClick={() => create(true)}>
+                  <Pencil />
+                  Dibujar gratis sin conexión
+                </button>
+              )}
+              {error && <p role="alert">{error}</p>}
+            </Photo>
+          </fieldset>
+        ) : (
+          drawing && <Viewer key={drawing.id} drawing={drawing} />
         )}
       </main>
       {modal === "shop" && (
         <Modal title="Tienda de monedas" close={close}>
+          {screen === "photo" && !coins && (
+            <p>Necesitas una moneda para crear tu dibujo.</p>
+          )}
           <p>
             <strong>Modo pruebas</strong> · Sin cobros reales
           </p>
@@ -407,19 +466,52 @@ function App() {
       )}
       {modal === "settings" && (
         <Modal title="Ajustes" close={close}>
-          <button className="option" onClick={() => open("lab")}>
-            <FlaskConical />
-            Comparar modelos (Lab API)
-          </button>
-          <label>
+          <label className="local-choice">
             <input
               type="checkbox"
-              checked={fail}
-              onChange={(e) => simulate(e.target.checked)}
+              checked={local}
+              onChange={(e) => {
+                setLocal(e.target.checked);
+                localStorage.setItem(
+                  "trazo.local",
+                  e.target.checked ? "1" : "0",
+                );
+              }}
             />
-            Simular fallo de IA en demo
+            <span>
+              Modo local<small>Practica gratis sin enviar tu foto.</small>
+            </span>
           </label>
-          <ProxySettings proxy={proxy} update={setProxy} />
+          <details className="advanced">
+            <summary>
+              Opciones avanzadas <ChevronDown />
+            </summary>
+            <ProxySettings proxy={proxy} update={setProxy} />
+            <label htmlFor="provider">Proveedor</label>
+            <select
+              id="provider"
+              value={provider}
+              onChange={(e) => index(+e.target.value)}
+            >
+              {providers.slice(0, 3).map((a, i) => (
+                <option value={i} key={a.name}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+            <button className="option" onClick={() => open("lab")}>
+              <FlaskConical />
+              Comparar modelos (Lab API)
+            </button>
+            <label>
+              <input
+                type="checkbox"
+                checked={fail}
+                onChange={(e) => simulate(e.target.checked)}
+              />
+              Simular fallo de IA en demo
+            </label>
+          </details>
         </Modal>
       )}
       {modal === "lab" && (
@@ -435,19 +527,19 @@ function App() {
               className="option"
               key={d.id}
               onClick={() => {
-                choose(categories.find((c) => c.id === d.cat)!);
-                set(d.photo);
+                choose(categoryFor(d.cat));
+                set({
+                  source: d.photo,
+                  framed: { photo: d.photo, crop: centered },
+                });
                 view(d);
-                mode(false);
                 go("viewer");
               }}
             >
               <img width="66" src={d.frames[8]} alt="" />
               <div>
-                {categories.find((c) => c.id === d.cat)?.name}
-                <small>
-                  {d.source} · {new Date(d.id).toLocaleString("es")}
-                </small>
+                {categoryFor(d.cat).name}
+                <small>{new Date(d.id).toLocaleString("es")}</small>
               </div>
             </button>
           ))}
@@ -458,4 +550,6 @@ function App() {
 }
 createRoot(document.getElementById("root")!).render(<App />);
 if (import.meta.env.PROD && "serviceWorker" in navigator)
-  navigator.serviceWorker.register(import.meta.env.BASE_URL + "sw.js");
+  navigator.serviceWorker.register(import.meta.env.BASE_URL + "sw.js", {
+    updateViaCache: "none",
+  });

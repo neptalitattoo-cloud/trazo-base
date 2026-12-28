@@ -242,3 +242,45 @@ describe("Orden de proveedores y errores reales", () => {
     mock.mockReset();
   });
 });
+
+describe("Progresión del dibujo", () => {
+  it.each(categories)(
+    "respeta los tres bloques y el encuadre de $name",
+    (cat) => {
+      const { prompt } = request("", cat);
+      expect(prompt).toContain("cuadrícula invisible de 3 × 3");
+      expect(prompt).toContain("Progresión acumulativa");
+      expect(prompt).toContain("sin recentrar ni cambiar la escala");
+      expect(prompt).toContain(
+        "Fila central: rasgos y contornos a línea, sin sombra.",
+      );
+      expect(cat.steps.slice(0, 6).join(" ")).not.toMatch(
+        /raya|sombra|oscurece/i,
+      );
+      expect(cat.steps[6]).toMatch(/raya/i);
+    },
+  );
+  it("usa los bordes de la foto propia para las guías locales, sin imponer la plantilla del ejemplo", async () => {
+    const image = createCanvas(200, 200);
+    const ctx = image.getContext("2d");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 200, 200);
+    ctx.fillStyle = "black";
+    ctx.fillRect(15, 35, 38, 120);
+    const frames = await generate(
+      defaults[3],
+      request(image.toDataURL(), categories[2], true),
+    );
+    expect(new Set(frames).size).toBe(9);
+    const sheet = createCanvas(720, 720).getContext("2d");
+    for (const frame of frames.slice(0, 3)) {
+      sheet.drawImage(await loadImage(frame), 0, 0);
+      expect(sheet.getImageData(0, 0, 300, 720).data.some((v) => v < 240)).toBe(
+        true,
+      );
+      expect(
+        sheet.getImageData(360, 0, 360, 720).data.every((v) => v > 250),
+      ).toBe(true);
+    }
+  });
+});

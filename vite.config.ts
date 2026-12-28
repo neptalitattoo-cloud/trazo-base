@@ -21,10 +21,46 @@ export default defineConfig(({ mode }) => ({
         writeFileSync(
           "dist/sw.js",
           `
-const prefix='trazo-'+self.registration.scope+'-',cache=prefix+'${Date.now()}'
-self.oninstall=e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(${JSON.stringify(files)})))
-self.onactivate=e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(prefix)&&k!==cache).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))
-self.onfetch=e=>{if(e.request.method==='GET'&&e.request.url.startsWith(self.registration.scope))e.respondWith(caches.open(cache).then(c=>c.match(e.request.mode==='navigate'?'./index.html':e.request.url,{ignoreVary:true})).then(r=>r||fetch(e.request)))}
+const prefix = 'trazo-' + self.registration.scope + '-';
+const version = prefix + '${Date.now()}';
+const files = ${JSON.stringify(files)};
+const index = './index.html';
+
+self.oninstall = event => event.waitUntil((async () => {
+  const cache = await caches.open(version);
+  await cache.addAll(files.map(path => new Request(path, { cache: 'reload' })));
+  await self.skipWaiting();
+})());
+
+self.onactivate = event => event.waitUntil((async () => {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter(k => k.startsWith(prefix) && k !== version).map(k => caches.delete(k)));
+  await self.clients.claim();
+})());
+
+async function serve(request) {
+  const cache = await caches.open(version);
+  if (request.mode === 'navigate' || new URL(request.url).pathname.endsWith('/index.html')) {
+    try {
+      const response = await fetch(request, { cache: 'no-cache' });
+      if (response.ok && response.headers.get('content-type')?.includes('text/html')) {
+        await cache.put(index, response.clone()).catch(() => {});
+      }
+      if (response.status < 500) return response;
+      return await cache.match(index, { ignoreVary: true }) || response;
+    } catch {
+      return await cache.match(index, { ignoreVary: true }) || Response.error();
+    }
+  }
+  return await cache.match(request, { ignoreVary: true }) || fetch(request);
+}
+
+self.onfetch = event => {
+  const { request } = event;
+  if (request.method === 'GET' && request.url.startsWith(self.registration.scope)) {
+    event.respondWith(serve(request));
+  }
+};
 `,
         );
       },

@@ -6,18 +6,14 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Camera,
-  Upload,
   X,
   ChevronLeft,
   ChevronRight,
   GalleryVerticalEnd,
-  Check,
   Columns2,
   ImageIcon,
 } from "lucide-react";
-import { art, type Category, categories } from "./catalog";
-import { normalize } from "./engine";
+import { categoryFor } from "./catalog";
 import type { Drawing } from "./storage";
 export function Modal({
   title,
@@ -44,81 +40,6 @@ export function Modal({
       </div>
       {children}
     </dialog>
-  );
-}
-export function Photo({
-  cat,
-  src,
-  set,
-}: {
-  cat: Category;
-  src: string;
-  set: (s: string) => void;
-}) {
-  const [error, msg] = useState("");
-  const inputs = useRef<(HTMLInputElement | null)[]>([]);
-  return (
-    <div className="photos">
-      <div className="sample">
-        <img src={src} alt={cat.name} />
-        <span>
-          <Check size={17} />
-          {src === art(cat)
-            ? "Ejemplo integrado"
-            : src === art(cat, "sketch")
-              ? "Ejemplo ilustrado"
-              : "Foto propia"}
-        </span>
-      </div>
-      <div className="actions">
-        <button aria-pressed={src === art(cat)} onClick={() => set(art(cat))}>
-          Foto de ejemplo
-        </button>
-        <button
-          aria-pressed={src === art(cat, "sketch")}
-          onClick={() => set(art(cat, "sketch"))}
-        >
-          Ilustración
-        </button>
-      </div>
-      <div className="actions">
-        {["Galería", "Cámara"].map((name, i) => (
-          <div key={name}>
-            <input
-              hidden
-              type="file"
-              ref={(el) => {
-                inputs.current[i] = el;
-              }}
-              accept="image/*"
-              capture={i ? "environment" : undefined}
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                e.target.value = "";
-                const url = URL.createObjectURL(file);
-                try {
-                  set(await normalize(url));
-                  msg("");
-                } catch {
-                  msg("No se pudo leer la imagen.");
-                } finally {
-                  URL.revokeObjectURL(url);
-                }
-              }}
-            />
-            <button
-              className="outline"
-              onClick={() => inputs.current[i]?.click()}
-            >
-              {i ? <Camera /> : <Upload />}
-              {name}
-            </button>
-          </div>
-        ))}
-      </div>
-      {error}
-    </div>
   );
 }
 export function Slider({
@@ -272,73 +193,76 @@ export function Viewer({ drawing: d }: { drawing: Drawing }) {
     [pos, setPos] = useState(50);
   const held = useRef(false),
     pressedAt = useRef(0);
-  const cat = categories.find((c) => c.id === d.cat)!;
+  const cat = categoryFor(d.cat);
   const choose = (m: CompareMode) => setMode(mode === m ? "none" : m);
   return (
-    <div className="viewer">
-      <h1>{cat.name}</h1>
-      <p>{d.source}</p>
-      <div className="actions compare">
-        <button aria-pressed={scroll} onClick={() => toggle(!scroll)}>
-          <GalleryVerticalEnd />
-          Vista vertical
-        </button>
-        <button aria-pressed={mode === "wipe"} onClick={() => choose("wipe")}>
-          <Columns2 />
-          Barrido
-        </button>
-        <button
-          aria-pressed={mode === "overlay" || peek}
-          className="hold"
-          onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            held.current = true;
-            pressedAt.current = e.timeStamp;
-            setPeek(true);
-          }}
-          onPointerUp={(e) => {
-            if (!held.current) return;
-            held.current = false;
-            setPeek(false);
-            // Pulsación corta: activa o desactiva la foto superpuesta.
-            // Mantener pulsado: solo muestra la foto mientras se presiona.
-            if (e.timeStamp - pressedAt.current < 400) choose("overlay");
-          }}
-          onPointerCancel={() => {
-            held.current = false;
-            setPeek(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === " " || e.key === "Enter") {
-              e.preventDefault();
-              if (!e.repeat) choose("overlay");
-            }
-          }}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <ImageIcon />
-          Foto original
-        </button>
+    <div className={"viewer" + (scroll ? " vertical" : "")}>
+      <h1>Dibuja paso a paso</h1>
+      <div className="comparison">
+        <div className="actions compare">
+          <button aria-pressed={scroll} onClick={() => toggle(!scroll)}>
+            <GalleryVerticalEnd />
+            Vista vertical
+          </button>
+          <button aria-pressed={mode === "wipe"} onClick={() => choose("wipe")}>
+            <Columns2 />
+            Barrido
+          </button>
+          <button
+            aria-pressed={mode === "overlay" || peek}
+            className="hold"
+            title="Mantén pulsado para ver la foto completa"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              held.current = true;
+              pressedAt.current = e.timeStamp;
+              setPeek(true);
+            }}
+            onPointerUp={(e) => {
+              if (!held.current) return;
+              held.current = false;
+              setPeek(false);
+              // Pulsación corta: activa o desactiva la foto superpuesta.
+              // Mantener pulsado: solo muestra la foto mientras se presiona.
+              if (e.timeStamp - pressedAt.current < 400) choose("overlay");
+            }}
+            onPointerCancel={() => {
+              held.current = false;
+              setPeek(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === " " || e.key === "Enter") {
+                e.preventDefault();
+                if (!e.repeat) choose("overlay");
+              }
+            }}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <ImageIcon />
+            Foto original
+          </button>
+        </div>
+        {mode === "overlay" && !peek && (
+          <label className="row opacity">
+            Opacidad de la foto
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={opacity}
+              onChange={(e) => adjust(+e.target.value)}
+            />
+            {opacity}%
+          </label>
+        )}
+        {mode === "wipe" && !peek && (
+          <p className="hint">
+            Arrastra la línea sobre el dibujo para comparar con la foto
+            original.
+          </p>
+        )}
       </div>
-      {mode === "overlay" && !peek && (
-        <label className="row">
-          Opacidad de la foto
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={opacity}
-            onChange={(e) => adjust(+e.target.value)}
-          />
-          {opacity}%
-        </label>
-      )}
-      {mode === "wipe" && !peek && (
-        <p className="hint">
-          Arrastra la línea sobre el dibujo para comparar con la foto original.
-        </p>
-      )}
       {!scroll && <Slider step={step} set={set} />}
       {d.frames.map(
         (f, i) =>

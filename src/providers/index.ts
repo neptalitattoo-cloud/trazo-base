@@ -28,11 +28,12 @@ export function restoreKeys(saved: unknown): Provider[] {
 }
 export const storeKeys = (ps: Provider[]) =>
   JSON.stringify(Object.fromEntries(ps.map((p) => [p.name, p.key])));
-export function request(photo: string, category: Category) {
+export function request(photo: string, category: Category, custom = false) {
   return {
     photo,
     category,
-    prompt: `Convierte la foto en una lámina cuadrada con nueve dibujos a lápiz en una cuadrícula invisible de 3 × 3, sobre UN SOLO fondo blanco puro continuo (#FFFFFF) de borde a borde. CERO marcos, bordes, cantos de papel, sombras proyectadas, líneas divisorias, márgenes, números, etiquetas o texto. Nueve celdas iguales; los dibujos flotan sobre el mismo blanco y sus trazos se desvanecen antes de tocar la celda vecina. Tema: ${category.name}. Repite el sujeto con idéntico encuadre, tamaño y posición en las nueve celdas, fiel a la foto en identidad, pose y proporciones. Si no es un paisaje, omite el fondo de la foto.
+    custom,
+    prompt: `Convierte la foto en una lámina cuadrada con nueve dibujos a lápiz en una cuadrícula invisible de 3 × 3, sobre UN SOLO fondo blanco puro continuo (#FFFFFF) de borde a borde. CERO marcos, bordes, cantos de papel, sombras proyectadas, líneas divisorias, márgenes, números, etiquetas o texto. Nueve celdas iguales; los dibujos flotan sobre el mismo blanco y sus trazos se desvanecen antes de tocar la celda vecina. Tema: ${category.name}. Repite el sujeto con idéntico encuadre, tamaño y posición en las nueve celdas, fiel a la foto en identidad, pose y proporciones. Al superponer cada celda a la foto cuadrada deben coincidir los contornos y las distancias a los bordes, sin recentrar ni cambiar la escala. Si no es un paisaje, omite el fondo de la foto.
 
 Estilo en las nueve celdas: boceto hecho a mano por un estudiante de dibujo, con grafito HB y 2B. Línea suelta de grosor variable, trazos de búsqueda superpuestos, pequeñas imperfecciones de pulso y rayado visible que sigue la forma. El blanco queda limpio, sin grano ni tono gris.
 
@@ -264,7 +265,7 @@ export async function generate(
       "local",
       provider.name === "Local" ? "Vista local" : provider.name + " · Demo",
     );
-    return local(input.photo, input.category);
+    return local(input.photo, input.category, input.custom);
   }
   note("direct", provider.name);
   const src = await remote(provider, input);

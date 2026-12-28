@@ -1,6 +1,6 @@
 # Trazo Base
 
-Dibujo paso a paso con formas y esquema. Una aplicación de Vite, React y TypeScript estricto para practicar con una referencia propia o uno de los doce ejemplos integrados.
+Practica el dibujo con tu foto o con uno de los doce ejemplos integrados. La aplicación usa React, Vite y TypeScript estricto.
 
 ## Ejecutar en local
 
@@ -11,7 +11,13 @@ npm ci
 npm run dev
 ```
 
-Abre la dirección de Vite con la ruta `/trazo-base/`. Elige una categoría, selecciona una foto o ilustración y pulsa **Generar paso a paso**. La cámara depende del dispositivo y del navegador. La vista local no necesita claves. Para probar la caché sin conexión usa la compilación de producción en localhost o HTTPS y espera a que termine la primera carga.
+Abre la dirección de Vite con la ruta `/trazo-base/`.
+
+1. Elige **Rostros**, **Partes del cuerpo**, **Animales**, **Paisajes**, **Flores y plantas** u **Objetos**.
+2. Usa **Galería** o **Cámara**, o prueba con un ejemplo. Arrastra la foto y amplíala con dos dedos o con **Zoom**. **Centrar** restablece el encuadre. Pulsa **Continuar** y luego **Crear mi dibujo paso a paso**. Para practicar sin enviar la foto elige **Dibujar gratis sin conexión** o activa **Modo local** en Ajustes.
+3. Sigue las nueve instrucciones con las flechas o en **Vista vertical**. Arrastra **Barrido** para comparar. Toca **Foto original** para ajustar la opacidad o mantén pulsado más de 0,4 segundos para ver la foto completa. Para volver a encuadrar, toca **Tu foto**.
+
+La cámara depende del dispositivo y del navegador. Para probar la caché sin conexión usa la compilación de producción en localhost o HTTPS y espera a que termine la primera carga.
 
 ```sh
 npm run build
@@ -25,7 +31,8 @@ npx playwright install --with-deps chromium webkit
 npm run lint
 npx tsc --noEmit
 npm test
-npm run build
+(cd worker && npm test)
+VITE_PROXY_URL=https://trazo-base-proxy.neptali-tattoo.workers.dev npm run build
 npx playwright test
 ```
 
@@ -37,15 +44,18 @@ Para preparar los recursos web de Capacitor ejecuta `VITE_BASE=/ npm run build`.
 
 ## Arquitectura
 
-- `src/catalog.ts` contiene seis categorías y 54 instrucciones. Las fotos y los dibujos de `public/art/` proceden del conjunto de ejemplos autorizado del proyecto de referencia. Los tipos DM Sans y Fraunces se sirven localmente.
-- `src/main.tsx` coordina las pantallas, ajustes y tienda. `src/components.tsx` reúne el selector, visor, controles de comparación y diálogos.
-- `src/engine.ts` encaja la imagen en un cuadrado de 900 píxeles. Dibuja guías por categoría y mezcla bordes, tonos y rayado en nueve vistas de 720 píxeles. Las guías son plantillas orientativas. No detectan la pose ni la anatomía. Para mejores resultados usa un encuadre parecido al ejemplo.
-- `src/storage.ts` guarda la referencia normalizada y los nueve pasos del visor en IndexedDB. **Mis dibujos** los recupera en el mismo navegador y origen. Borrar datos del sitio o agotar la cuota afecta a la biblioteca. Los resultados del laboratorio son temporales.
-- `vite.config.ts` genera un trabajador de servicio que conserva recursos estáticos para la siguiente visita. Las solicitudes externas quedan fuera de la caché.
+- `src/catalog.ts` contiene seis categorías y 54 instrucciones. El par de imágenes de Animales en `public/art/` se generó para esta aplicación. El resto procede del conjunto autorizado de ejemplos. Los tipos DM Sans y Fraunces se sirven localmente.
+- `src/main.tsx` coordina las pantallas, ajustes y tienda. `src/components.tsx` reúne el visor, los controles de comparación y los diálogos.
+- `src/Photo.tsx` y `src/crop.ts` permiten desplazar y ampliar la foto sin dejar huecos. El recorte es un JPEG cuadrado de 900 × 900. Se usa el mismo archivo para la generación y la comparación. El original se conserva durante la sesión de edición. Al reabrir un dibujo se parte del recorte guardado.
+- `src/engine.ts` mezcla guías, contornos y rayado en nueve vistas locales de 720 píxeles. Usa plantillas para los ejemplos y aproxima los bordes de las fotos propias o reencuadradas con segmentos. Las guías son orientativas.
+- `src/storage.ts` guarda la referencia normalizada y los nueve pasos del visor en IndexedDB. **Mis dibujos** los recupera en el mismo navegador y origen. Al leer los proyectos antiguos, `digital` y `paper` se muestran como **Rostros** sin reescribir los originales. Las demás categorías conservan sus identificadores. Borrar datos del sitio o agotar la cuota afecta a la biblioteca. Los resultados del laboratorio son temporales.
+- `vite.config.ts` genera un trabajador de servicio que activa cada versión en cuanto termina de guardar sus recursos. Las navegaciones e `index.html` consultan la red primero y recurren a la caché sin conexión. Al volver a la aplicación se buscan actualizaciones. Si hay una nueva versión, se recarga al llegar a la pantalla de temas sin diálogos abiertos. Las solicitudes externas quedan fuera de la caché.
 
 ## Proveedores y laboratorio
 
-En **Ajustes → Comparar modelos (Lab API)** elige al menos dos opciones. Se comparten foto, categoría e instrucciones. Las solicitudes se inician en paralelo y cada resultado conserva su latencia. El deslizador sincroniza los pasos. La tabla permite comparar precios estimados por lámina.
+En **Ajustes → Opciones avanzadas → Servidor de IA** puedes guardar la URL y el código beta. La URL guardada tiene prioridad sobre `VITE_PROXY_URL` y sobre el servidor predeterminado `https://trazo-base-proxy.neptali-tattoo.workers.dev`. El código se envía en la cabecera `X-Trazo-Access`. También puedes cambiar el proveedor en esta sección.
+
+En **Ajustes → Opciones avanzadas → Comparar modelos (Lab API)** elige al menos dos opciones. Se comparten foto, categoría e instrucciones. Las solicitudes se inician en paralelo y cada resultado conserva su latencia. El deslizador sincroniza los pasos. La tabla permite comparar precios estimados por lámina.
 
 | Proveedor                | Modelo inicial                          | Autenticación    |
 | ------------------------ | --------------------------------------- | ---------------- |
@@ -54,14 +64,23 @@ En **Ajustes → Comparar modelos (Lab API)** elige al menos dos opciones. Se co
 | Google Gemini            | `gemini-nano-banana-3`                  | `x-goog-api-key` |
 | Local                    | Lápiz                                   | Sin clave        |
 
-El selector de Gemini admite un ID personalizado. En fal.ai, los modelos cuyo nombre contiene `nano-banana` reciben la foto en `image_urls`; los demás, como `fal-ai/flux-pro/kontext`, la reciben en `image_url`. Si el proveedor responde con error, se muestra el código HTTP y un fragmento del mensaje. Los adaptadores de `src/providers/` solicitan una cuadrícula 3 × 3 sin marcos sobre un fondo blanco continuo y recortan por filas. La uniformidad de las celdas depende de la respuesta. Sin clave, cada demo reutiliza el motor local y las imágenes coinciden. El tiempo de demo solo mide la ejecución local.
+El selector de Gemini admite un ID personalizado. En fal.ai, los modelos cuyo nombre contiene `nano-banana` reciben la foto en `image_urls`; los demás, como `fal-ai/flux-pro/kontext`, la reciben en `image_url`. El laboratorio muestra el detalle de los errores. El visor da un mensaje sencillo. Los adaptadores de `src/providers/` solicitan una cuadrícula 3 × 3 sin marcos sobre un fondo blanco continuo y recortan por filas. La uniformidad de las celdas depende de la respuesta. Sin clave directa, fal.ai y OpenAI usan el servidor configurado. Cuando tampoco hay servidor compatible, la demo reutiliza el motor local. El tiempo de demo solo mide la ejecución local.
 
 **Introducir una clave activa peticiones reales al generar**, tanto en el laboratorio como en el visor con ese proveedor. Pueden generar cargos y enviar la referencia fuera del dispositivo. No se han probado servicios de pago. La disponibilidad de modelos, permisos, CORS y formatos depende del proveedor. Usa claves de prueba restringidas. Por defecto desaparecen al recargar. **Recordar** las guarda en texto claro en localStorage, accesible a otras páginas del mismo origen, incluidas las del mismo dominio de github.io. **Borrar claves** limpia la memoria de la app y el almacenamiento. En producción conviene usar un servidor intermediario y mantener las credenciales fuera del navegador.
 
 ## Monedas y estimaciones
 
-La instalación empieza con cero monedas. La tienda funciona en **Modo pruebas** con cuatro paquetes locales. `src/billing/index.ts` define `BillingAdapter`, la compra simulada y la devolución si falla la generación o el guardado. Para probarla, activa **Simular fallo de IA en demo** desde Ajustes. La IA del visor cuesta una moneda por generación, también en demo. El laboratorio y la vista local no gastan monedas.
+La instalación empieza con cero monedas. La tienda funciona en **Modo pruebas** con cuatro paquetes locales. `src/billing/index.ts` define `BillingAdapter`, la compra simulada y la devolución si falla la generación o el guardado. Para probarla, activa **Simular fallo de IA en demo** en **Ajustes → Opciones avanzadas** con un proveedor en demo. La IA del visor cuesta una moneda por generación, también en demo. El laboratorio y la vista local no gastan monedas.
 
 El saldo se guarda en localStorage. Puede manipularse y no garantiza transacciones entre pestañas ni recuperación si se interrumpe el proceso. Una integración comercial requiere sustituir el adaptador, verificar recibos y llevar el saldo en un servidor.
 
 Los importes API, cambio y valor por moneda son supuestos editables en el laboratorio. El coste en EUR es el coste USD multiplicado por el cambio. Se sugiere el mínimo entero de monedas que deja margen positivo, o cero para coste cero. El margen estimado equivale a monedas sugeridas × valor en EUR × 0,85 menos coste API en EUR. Excluye impuestos y otros gastos. La sugerencia no altera el precio fijo del visor.
+
+<details>
+<summary>Cómo se creó el ejemplo de Animales</summary>
+
+El generador de imágenes integrado creó un díptico con la siguiente indicación. Cada mitad se exportó a WebP de 887 × 887 en `public/art/animal-photo.webp` y `public/art/animal-sketch.webp`.
+
+> Díptico horizontal 2:1, dos cuadrados iguales sin separación, sin texto ni marcos. A la izquierda, fotografía de estudio de un gato atigrado naranja con pecho blanco y ojos verdes, de frente, orejas completas, cabeza centrada y pecho hasta el borde inferior, luz lateral suave y fondo liso azul grisáceo. A la derecha, el mismo retrato exactamente en la misma posición y a la misma escala, dibujado a lápiz de grafito sobre blanco puro, trazo suelto, rayado fino, ojos expresivos, detalles de pelaje sugeridos, contraste nítido. Deja un poco de aire sobre las orejas y a ambos lados de los bigotes. Sin accesorios ni firma.
+
+</details>

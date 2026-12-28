@@ -1,3 +1,4 @@
+import { exportCrop } from "./crop";
 import type { Category } from "./catalog";
 export async function decode(src: string) {
   const img = new Image();
@@ -13,19 +14,7 @@ function canvas(w: number, h = w) {
   return el.getContext("2d", { willReadFrequently: true })!;
 }
 export async function normalize(src: string) {
-  const img = await decode(src),
-    c = canvas(900),
-    s = 900 / Math.max(img.width, img.height);
-  c.fillStyle = "white";
-  c.fillRect(0, 0, 900, 900);
-  c.drawImage(
-    img,
-    (900 - img.width * s) / 2,
-    (900 - img.height * s) / 2,
-    img.width * s,
-    img.height * s,
-  );
-  return c.canvas.toDataURL("image/jpeg", 0.92);
+  return exportCrop(await decode(src));
 }
 export function splitSheet(
   img: CanvasImageSource & { width: number; height: number },
@@ -84,6 +73,22 @@ export function guides(id: string, n: number, c: CanvasRenderingContext2D) {
       if (n >= 4) oval(0, 23, 11, 16);
       c.restore();
     }
+  } else if (id === "animal") {
+    line(50, 16, 51, 54, 50, 96);
+    if (n >= 2) {
+      oval(50, 43, 31, 26);
+      oval(50, 95, 34, 33);
+    }
+    if (n >= 3) {
+      line(19, 32, 21, 3, 39, 20);
+      line(61, 20, 79, 3, 81, 32);
+      line(22, 40, 78, 40);
+    }
+    if (n >= 4) {
+      oval(39, 40, 5, 4);
+      oval(62, 40, 5, 4);
+      oval(51, 57, 12, 8);
+    }
   } else if (id === "hand") {
     line(50, 98, 51, 58, 50, 3);
     if (n >= 2) line(40, 84, 35, 41, 69, 42, 72, 59, 61, 84, 40, 84);
@@ -115,30 +120,17 @@ export function guides(id: string, n: number, c: CanvasRenderingContext2D) {
       line(29, 46, 22, 57, 33, 58, 29, 46);
     }
   } else {
-    const f = id === "paper",
-      d = f ? 5 : 0;
-    oval(51, 34 + d, f ? 25 : 27, 28);
-    if (n >= 2) line(41, 9 + d, 36, 38 + d, 34, 51 + d, 39, 74 + d);
-    if (n >= 3) line(17, 41 + d, 79, 34 + d);
-    if (n >= 4) {
-      oval(67, 39 + d, 10, 16);
-      line(
-        25,
-        41 + d,
-        31,
-        65 + d,
-        37,
-        73 + d,
-        45,
-        73 + d,
-        66,
-        61 + d,
-        73,
-        41 + d,
-      );
-      line(27, 54 + d, 61, 51 + d);
-      line(30, 61 + d, 56, 59 + d);
+    oval(51, 39, 25, 28);
+    if (n >= 2) {
+      line(41, 14, 36, 43, 34, 56, 39, 79);
+      line(17, 46, 79, 39);
     }
+    if (n >= 3) {
+      line(25, 46, 31, 70, 37, 78, 45, 78, 66, 66, 73, 46);
+      line(27, 59, 61, 56);
+      line(30, 66, 56, 64);
+    }
+    if (n >= 4) oval(67, 44, 10, 16);
   }
   c.restore();
 }
@@ -167,26 +159,88 @@ export function pencil(data: Uint8ClampedArray, w: number) {
   }
   return { gray, edge };
 }
-export async function local(photo: string, cat: Category) {
+// En una foto propia o reencuadrada las plantillas de los ejemplos no encajan.
+// Aproximamos los bordes por segmentos cada vez más cortos, orientados según
+// el cambio de luminosidad en cada zona del encuadre.
+function construction(gray: Float32Array, width: number) {
+  return [120, 60, 30].map((size) => {
+    const lines: number[][] = [];
+    for (let top = 0; top < width; top += size) {
+      for (let left = 0; left < width; left += size) {
+        let dx = 0,
+          dy = 0,
+          x = 0,
+          y = 0,
+          weight = 0;
+        for (let j = top + 1; j < top + size - 1; j += 2) {
+          for (let i = left + 1; i < left + size - 1; i += 2) {
+            const k = j * width + i;
+            const gx = gray[k + 1] - gray[k - 1],
+              gy = gray[k + width] - gray[k - width];
+            const strength = Math.abs(gx) + Math.abs(gy);
+            dx += gx;
+            dy += gy;
+            x += i * strength;
+            y += j * strength;
+            weight += strength;
+          }
+        }
+        const magnitude = Math.hypot(dx, dy);
+        if (magnitude < size * 12) continue;
+        x /= weight;
+        y /= weight;
+        const length = (size * 0.53) / magnitude;
+        lines.push([
+          x - dy * length,
+          y + dx * length,
+          x + dy * length,
+          y - dx * length,
+        ]);
+      }
+    }
+    return lines;
+  });
+}
+
+export async function local(photo: string, cat: Category, custom = false) {
   const w = 720,
     c = canvas(w);
   c.drawImage(await decode(photo), 0, 0, w, w);
   const frame = c.getImageData(0, 0, w, w),
-    { gray, edge } = pencil(frame.data, w);
+    { gray, edge } = pencil(frame.data, w),
+    layers = custom ? construction(gray, w) : undefined;
   return Array.from({ length: 9 }, (_, j) => {
     const n = j + 1;
+    const strength = [0, 0, 0, 0, 0.48, 0.8, 1, 1, 1, 1][n];
     for (let i = 0; i < gray.length; i++) {
-      const hatch = ((i % w) + Math.floor(i / w)) % 6 === 0 ? 1.18 : 0.91;
-      const ink =
-        Math.max(0, edge[i] - Math.max(0, 6 - n) * 25) *
-          [0, 0, 0.12, 0.25, 0.48, 0.8, 1, 0.93, 0.82, 0.72][n] +
-        gray[i] * hatch * Math.max(0, n - 5) * 0.19;
+      let ink = Math.max(0, edge[i] - Math.max(0, 6 - n) * 25) * strength;
+      if (n >= 7) {
+        const x = i % w,
+          y = Math.floor(i / w);
+        const tone = Math.max(0, gray[i] - 25);
+        const hatch = (x + y + Math.floor(x / 32)) % 8;
+        ink += tone * (hatch < 2 ? 0.33 : 0.05);
+        if (n >= 8) ink += tone * ((x + 2 * y) % 13 < 2 ? 0.34 : 0.06);
+        if (n === 9)
+          ink += Math.max(0, tone - 70) * ((x - y) % 7 === 0 ? 0.6 : 0.16);
+      }
       const v = 255 - ink;
       frame.data[4 * i] = frame.data[4 * i + 1] = frame.data[4 * i + 2] = v;
     }
     c.putImageData(frame, 0, 0);
-    c.globalAlpha = Math.min(1, (9 - n) / 4);
-    guides(cat.id, n, c);
+    c.globalAlpha = Math.min(0.8, (9 - n) / 7);
+    if (layers) {
+      c.strokeStyle = "#738399";
+      c.lineWidth = 1.6;
+      c.beginPath();
+      for (const layer of layers.slice(0, n)) {
+        for (const [x, y, a, b] of layer) {
+          c.moveTo(x, y);
+          c.lineTo(a, b);
+        }
+      }
+      c.stroke();
+    } else guides(cat.id, n, c);
     c.globalAlpha = 1;
     return c.canvas.toDataURL("image/jpeg", 0.9);
   });

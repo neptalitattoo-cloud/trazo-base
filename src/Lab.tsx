@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { categories, art } from "./catalog";
-import { Modal, Photo, Slider } from "./components";
+import { Modal, Slider } from "./components";
 import {
   models,
   generate,
@@ -11,7 +11,7 @@ import {
   type Outcome,
   type Provider,
 } from "./providers";
-import { normalize } from "./engine";
+import { Photo, activePhoto, type Selection } from "./Photo";
 import { estimate } from "./billing";
 type Result = {
   p: Provider;
@@ -33,7 +33,7 @@ export function Lab({
   const [remember, keep] = useState(!!localStorage.getItem(storageKey)),
     [selected, select] = useState([0, 3]),
     [cat, choose] = useState(categories[0]),
-    [src, set] = useState(art(cat)),
+    [selection, set] = useState<Selection>({ source: art(cat) }),
     [busy, wait] = useState(false),
     [results, show] = useState<Result[]>([]),
     [step, move] = useState(1),
@@ -61,7 +61,11 @@ export function Lab({
     move(1);
     msg("");
     try {
-      const input = request(await normalize(src), cat);
+      const input = request(
+        await activePhoto(selection),
+        cat,
+        !!selection.framed,
+      );
       show(
         await Promise.all(
           providers
@@ -102,9 +106,9 @@ export function Lab({
         <p>Servidor de IA activo: {proxy.url}. Se usa cuando no hay clave.</p>
       )}
       <p>
-        Sin clave se simula la IA con el motor local. Con clave se envía la foto
-        al proveedor y puede haber cargos reales de API. El laboratorio no gasta
-        monedas.
+        Las opciones con servidor o clave envían la foto y pueden generar cargos
+        reales de API. Las demos funcionan en este dispositivo. El laboratorio
+        no gasta monedas.
       </p>
       <fieldset disabled={busy}>
         <div className="labgrid">
@@ -115,7 +119,7 @@ export function Lab({
               onChange={(e) => {
                 const c = categories.find((c) => c.id === e.target.value)!;
                 choose(c);
-                set(art(c));
+                set({ source: art(c) });
               }}
             >
               {categories.map((c) => (
@@ -124,7 +128,20 @@ export function Lab({
                 </option>
               ))}
             </select>
-            <Photo cat={cat} src={src} set={set} />
+            <Photo key={cat.id} cat={cat} selection={selection} set={set}>
+              <button
+                className="primary"
+                disabled={
+                  selected.length < 2 ||
+                  coin <= 0 ||
+                  rate <= 0 ||
+                  selected.some((i) => !providers[i].model)
+                }
+                onClick={run}
+              >
+                {busy ? "Generando…" : "Comparar modelos"}
+              </button>
+            </Photo>
           </div>
           <div>
             {providers.map((p, i) => (
@@ -251,18 +268,7 @@ export function Lab({
             />
           </label>
         </div>
-        <button
-          className="primary"
-          disabled={
-            selected.length < 2 ||
-            coin <= 0 ||
-            rate <= 0 ||
-            selected.some((i) => !providers[i].model)
-          }
-          onClick={run}
-        >
-          {busy ? "Generando…" : "Comparar modelos"}
-        </button>
+
         {error}
       </fieldset>
       {results.length > 0 && (
