@@ -24,6 +24,8 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm test
       - run: npm run build
+        env:
+          VITE_PROXY_URL: https://trazo-base-proxy.neptali-tattoo.workers.dev
       - run: npx playwright install --with-deps chromium webkit
       - run: npx playwright test
       - uses: actions/upload-pages-artifact@v3

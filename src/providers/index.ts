@@ -160,12 +160,20 @@ const stored = (key: string) => {
     return "";
   }
 };
-/** La URL guardada en Ajustes tiene prioridad sobre VITE_PROXY_URL. */
+/** Servidor de IA publicado en la cuenta de Cloudflare de Neptali. */
+export const defaultProxyUrl =
+  "https://trazo-base-proxy.neptali-tattoo.workers.dev";
+/** La URL guardada en Ajustes tiene prioridad sobre VITE_PROXY_URL y sobre el servidor publicado. */
 export function readProxy(): Proxy {
+  const saved = stored(proxyUrlKey).trim();
   return {
+    // "sin-servidor" desactiva el servidor por defecto (lo usan las pruebas E2E).
     url:
-      cleanProxyUrl(stored(proxyUrlKey)) ||
-      cleanProxyUrl(import.meta.env.VITE_PROXY_URL ?? ""),
+      saved === "sin-servidor"
+        ? ""
+        : cleanProxyUrl(saved) ||
+          cleanProxyUrl(import.meta.env.VITE_PROXY_URL ?? "") ||
+          defaultProxyUrl,
     access: stored(proxyAccessKey).trim(),
   };
 }
@@ -238,7 +246,11 @@ export async function generate(
     if (outcome) Object.assign(outcome, { via, source });
   };
   if (provider.name !== "Local" && usesProxy(provider, proxy)) {
-    const { src, via } = await viaProxy(proxy!, proxyProvider(provider.name)!, input);
+    const { src, via } = await viaProxy(
+      proxy!,
+      proxyProvider(provider.name)!,
+      input,
+    );
     note(via, proxyLabel(via));
     try {
       return splitSheet(await decode(src));
@@ -248,7 +260,10 @@ export async function generate(
   }
   if (!provider.key || provider.name === "Local") {
     if (fail && provider.name !== "Local") throw Error("Fallo de prueba");
-    note("local", provider.name === "Local" ? "Vista local" : provider.name + " · Demo");
+    note(
+      "local",
+      provider.name === "Local" ? "Vista local" : provider.name + " · Demo",
+    );
     return local(input.photo, input.category);
   }
   note("direct", provider.name);

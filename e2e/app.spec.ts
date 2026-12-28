@@ -1,5 +1,15 @@
 import { test, expect } from "@playwright/test";
 test.beforeEach(async ({ page }) => {
+  // La app publicada usa por defecto el servidor de IA real; las pruebas E2E parten
+  // sin servidor (salvo que guarden uno) y nunca llaman al Worker publicado.
+  await page.addInitScript(() => {
+    if (localStorage.getItem("trazo-base.proxy") === null)
+      localStorage.setItem("trazo-base.proxy", "sin-servidor");
+  });
+  await page.route(
+    "https://trazo-base-proxy.neptali-tattoo.workers.dev/**",
+    (route) => route.abort(),
+  );
   await page.goto("./");
 });
 test("Recorrido local y recuperación de los nueve pasos", async ({
@@ -108,7 +118,9 @@ test("Recarga sin conexión y genera otro ejemplo", async ({
   await page.reload();
   await page.getByRole("button", { name: /Paisajes/ }).click();
   await page.getByText("Generar paso a paso").click();
-  await expect(page.getByText("Marca la línea del horizonte con un trazo ligero.")).toBeVisible();
+  await expect(
+    page.getByText("Marca la línea del horizonte con un trazo ligero."),
+  ).toBeVisible();
 });
 
 test("Barrido y Foto original comparan el paso con la foto", async ({
@@ -221,7 +233,11 @@ async function buyAndGenerate(page: import("@playwright/test").Page) {
 test("El proxy genera la lámina con IA y muestra su insignia", async ({
   page,
 }) => {
-  const calls: { url: string; access: string | undefined; body: { photo: string; prompt: string; provider: string } }[] = [];
+  const calls: {
+    url: string;
+    access: string | undefined;
+    body: { photo: string; prompt: string; provider: string };
+  }[] = [];
   page.on("request", (req) => {
     if (req.url() === proxyUrl + "/api/generate" && req.method() === "POST")
       calls.push({
@@ -263,9 +279,13 @@ test("Sin proxy la IA sigue en demo local y un error del proxy se explica", asyn
   });
   await page.getByRole("button", { name: /Manos/ }).click();
   await page.getByText("IA paso a paso").click();
-  await expect(page.getByText("Demo sin clave · Simulación local")).toBeVisible();
+  await expect(
+    page.getByText("Demo sin clave · Simulación local"),
+  ).toBeVisible();
   await page.getByLabel("Ajustes").click();
-  await page.getByLabel("URL del servidor de IA").fill("http://inseguro.example");
+  await page
+    .getByLabel("URL del servidor de IA")
+    .fill("http://inseguro.example");
   await page.getByRole("button", { name: "Guardar servidor" }).click();
   await expect(page.getByRole("status")).toContainText("https://");
   await page.getByLabel("Cerrar").click();
