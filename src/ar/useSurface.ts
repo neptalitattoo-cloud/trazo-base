@@ -65,8 +65,7 @@ export function useSurface(
     const session: SurfaceTracker = new WebSurfaceTracker(mode);
     tracker.current = session;
     let request = 0,
-      last = -Infinity,
-      time = -1;
+      last = -Infinity;
     let source: Size = { width: 0, height: 0 };
     const tick = (now: number) => {
       request = requestAnimationFrame(tick);
@@ -74,12 +73,10 @@ export function useSurface(
         now - last < 55 ||
         document.hidden ||
         player.readyState < 2 ||
-        !player.videoWidth ||
-        time === player.currentTime
+        !player.videoWidth
       )
         return;
       last = now;
-      time = player.currentTime;
       try {
         const { videoWidth: width, videoHeight: height } = player;
         if (width !== source.width || height !== source.height) {

@@ -235,7 +235,7 @@ const matrix = (page: Page) =>
   plane(page).evaluate((el) => (el as HTMLElement).style.transform);
 const anchored = (page: Page) =>
   expect(dialog(page).getByText("Anclado", { exact: true })).toBeVisible({
-    timeout: 15000,
+    timeout: 8000,
   });
 
 test("Cámara en vivo proyecta, retiene y recupera la hoja sin perder los pasos", async ({
