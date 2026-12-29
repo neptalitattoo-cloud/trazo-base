@@ -47,14 +47,31 @@ export function recordCamera(
     const detach = () => {
       recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
     };
+    let interrupted = false;
+    function complete() {
+      if (!recorder.onstop) return;
+      detach();
+      if (!chunks.length)
+        return finish(
+          interrupted
+            ? failed
+            : "El vídeo está vacío. Vuelve a grabar unos segundos.",
+        );
+      const type = (chunks[0].type || recorder.mimeType || mimeType)
+        .split(";")[0]
+        .trim()
+        .toLowerCase();
+      if (type !== "video/mp4" && type !== "video/webm") return finish(failed);
+      const name = "trazos-" + Date.now() + "." + type.slice(6);
+      finish(new File(chunks, name, { type }));
+    }
     function stop() {
       if (recorder.state === "inactive") return;
       try {
         recorder.stop();
       } catch {
-        const notify = !!recorder.onstop;
-        detach();
-        if (notify) finish(failed);
+        interrupted = true;
+        complete();
       }
     }
     function dispose() {
@@ -66,22 +83,12 @@ export function recordCamera(
       recorder.ondataavailable = ({ data }) => {
         if (data.size) chunks.push(data);
       };
+      recorder.onstop = complete;
+      // Tras un error el navegador aún puede entregar el último fragmento
+      // antes de "stop". No desconectar los eventos ni vaciar los anteriores.
       recorder.onerror = () => {
-        dispose();
-        finish(failed);
-      };
-      recorder.onstop = () => {
-        detach();
-        if (!chunks.length)
-          return finish("El vídeo está vacío. Vuelve a grabar unos segundos.");
-        const type = (chunks[0].type || recorder.mimeType || mimeType)
-          .split(";")[0]
-          .trim()
-          .toLowerCase();
-        if (type !== "video/mp4" && type !== "video/webm")
-          return finish(failed);
-        const name = "trazos-" + Date.now() + "." + type.slice(6);
-        finish(new File(chunks, name, { type }));
+        interrupted = true;
+        stop();
       };
       recorder.start(1000);
       return { stop, dispose };

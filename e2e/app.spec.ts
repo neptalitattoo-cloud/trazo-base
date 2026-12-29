@@ -1191,11 +1191,15 @@ test("Modo calco desde Inicio permite mover, graduar, bloquear y volver sin cost
   expect(await image.boundingBox()).toEqual(before);
   await checkWidth(page);
   await button("Desbloquear").click();
+  await expect(button("Desbloquear")).toBeVisible();
+  await button("Desbloquear").press("Enter");
   await button("Restablecer").click();
   await expect(scale).toHaveValue("100");
   await button("Pantalla completa").click();
   await expect(stage).toHaveCSS("height", page.viewportSize()!.height + "px");
   await button("Salir de pantalla completa").click();
+  await button("Volver").click();
+  await expect(dialog.getByText("Plantillas para calcar")).toBeVisible();
   await button("Volver").click();
   await expect(page.locator("body")).toHaveAttribute("data-wake", "released");
   await expect(page.getByText("0 monedas")).toBeVisible();
@@ -1239,6 +1243,14 @@ test("Modo calco acepta una foto propia y ofrece Calco en pantalla si se deniega
   await expect(dialog.getByRole("alert")).toContainText(
     "No se pudo abrir la cámara",
   );
+  await expect(dialog.getByRole("alert")).toContainText("Safari para iPhone");
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      throw new DOMException("Ocupada", "NotReadableError");
+    };
+  });
+  await dialog.getByRole("button", { name: "Reintentar" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("en uso");
   await checkFlow(page);
   await dialog.getByRole("button", { name: "Usar Calco en pantalla" }).click();
   await expect(image).toHaveAttribute("src", /^blob:/);
@@ -1257,6 +1269,8 @@ test("Modo calco acepta una foto propia y ofrece Calco en pantalla si se deniega
   await objects.click();
   await drawOnScreen(page);
   await expect(image).toHaveAttribute("src", skull!);
+  await dialog.getByText("Volver").click();
+  await expect(dialog.getByText("Plantillas para calcar")).toBeVisible();
   await dialog.getByText("Volver").click();
   await expect(page.getByText("0 monedas")).toBeVisible();
 });
@@ -1312,7 +1326,13 @@ test("Proyector solicita la cámara trasera y detiene todas las pistas al cambia
   await camera.click();
   await expect(body).toHaveAttribute(
     "data-options",
-    JSON.stringify({ video: { facingMode: { ideal: "environment" } } }),
+    JSON.stringify({
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+      },
+    }),
   );
   await expect(body).toHaveAttribute("data-playing", "1");
   await expect(
@@ -1332,13 +1352,14 @@ test("Proyector solicita la cámara trasera y detiene todas las pistas al cambia
   await dialog.getByRole("button", { name: "Voltear" }).click();
   await dialog.getByRole("button", { name: "Bloquear pantalla" }).click();
   await checkWidth(page);
-  await dialog.getByRole("button", { name: "Desbloquear" }).click();
+  await dialog.getByRole("button", { name: "Desbloquear" }).press("Space");
   await screen.click();
   await expect(body).toHaveAttribute("data-stopped", "2");
   await camera.click();
   await expect(body).toHaveAttribute("data-playing", "2");
   await dialog.getByText("Volver").click();
   await expect(body).toHaveAttribute("data-stopped", "4");
+  await dialog.getByText("Volver").click();
   await page.getByRole("button", { name: "Modo calco" }).click();
   await dialog.getByRole("button", { name: "Calcar Rostros" }).click();
   await drawOnScreen(page);
@@ -1459,6 +1480,8 @@ test("El Estudio comparte favoritos con Inicio, filtra los diez temas y se abre 
   await dialog.getByRole("button", { name: "Calcar Anime" }).click();
   await drawOnScreen(page);
   await checkWidth(page);
+  await dialog.getByRole("button", { name: "Volver" }).click();
+  await expect(dialog.getByText("Plantillas para calcar")).toBeVisible();
   await dialog.getByRole("button", { name: "Volver" }).click();
   await expect(page.getByRole("heading", { name: "Galería" })).toBeVisible();
   await navigate(page, "Inicio");

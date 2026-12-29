@@ -1,5 +1,5 @@
 import { original, scene } from "./surfaceScene";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -306,7 +306,7 @@ describe("Calco por pasos", () => {
       );
     const before = render(4);
     expect(before).toContain("matrix3d(");
-    expect(before).toContain("scaleX(-1) rotate(37deg)");
+    expect(before).toContain("rotate(37deg) scaleX(-1)");
     expect(before).toContain("opacity:0.63");
     for (let i = 1; i <= 9; i++)
       expect(render(i)).toBe(before.replaceAll("paso-4", "paso-" + i));
@@ -407,7 +407,7 @@ describe("Ambigüedad y pérdida del anclaje", () => {
     return f;
   }
   it.each([true, false])(
-    "no adivina la orientación de cuatro cruces al perderlas (punto adicional %s)",
+    "distingue la orientación fiable de la aproximada con cuatro cruces (punto adicional %s)",
     (dot) => {
       const tracker = new WebSurfaceTracker("marks");
       const start = crosses(dot);
@@ -423,7 +423,65 @@ describe("Ambigüedad y pérdida del anclaje", () => {
           q.map((p) => ({ x: 320 - p.x, y: 240 - p.y })) as Quad,
           2,
         );
-      } else expect(result).toEqual({ status: "searching", quad: null });
+        expect(result.uncertain).toBeFalsy();
+        expect(tracker.turnAround()).toBeNull();
+      } else {
+        expect(result.uncertain).toBe(true);
+        close(result.quad, q, 2);
+      }
     },
   );
+});
+
+describe("Recuperación de una hoja sin textura", () => {
+  const q = shift(rectangle(194, 120), 60, 58);
+  const start = paper(q);
+  function lose() {
+    const tracker = new WebSurfaceTracker("paper");
+    tracker.update(start);
+    expect(tracker.update(start).status).toBe("anchored");
+    for (let i = 0; i < 4; i++) tracker.update(blank(80));
+    return tracker;
+  }
+  it("exige dos detecciones, conserva la orientación más cercana y recuerda la corrección", () => {
+    const tracker = lose();
+    const moved = shift(q, 25, -12);
+    const frame = paper(moved);
+    expect(tracker.update(frame).quad).toBeNull();
+    const recovered = tracker.update(frame);
+    expect(recovered.uncertain).toBe(true);
+    close(recovered.quad, moved, 2);
+    const opposite: Quad = [moved[2], moved[3], moved[0], moved[1]];
+    close(tracker.turnAround(), opposite, 2);
+    close(tracker.update(frame).quad, opposite, 2);
+    for (let i = 0; i < 6; i++) tracker.update(blank(102));
+    tracker.update(frame);
+    close(tracker.update(frame).quad, opposite, 2);
+    tracker.reset();
+    expect(tracker.turnAround()).toBeNull();
+  });
+  it("no proyecta si faltan esquinas o ha caducado el recuerdo", () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(20);
+    try {
+      const tracker = lose();
+      for (let i = 0; i < 4; i++)
+        expect(tracker.update(paper(shift(q, -115, 0))).quad).toBeNull();
+      clock.mockReturnValue(4021);
+      for (let i = 0; i < 3; i++) expect(tracker.update(start).quad).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it("prolonga la espera solo si la escena apenas cambia y con límite", () => {
+    const tracker = new WebSurfaceTracker("marks");
+    const initial = marks(q);
+    tracker.anchor(initial, q);
+    const covered = marks(q.slice(0, 1));
+    for (let i = 0; i < 8; i++)
+      expect(tracker.update(covered).status).toBe("holding");
+    expect(tracker.update(blank(30)).status).toBe("searching");
+    tracker.anchor(initial, q);
+    for (let i = 0; i < 12; i++) tracker.update(covered);
+    expect(tracker.update(covered).quad).toBeNull();
+  });
 });

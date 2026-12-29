@@ -100,3 +100,26 @@ export function stepsFor(c: Category, style?: string) {
     "Con el pincel casi seco, acentúa algunos bordes y deja las luces en blanco.",
   ];
 }
+
+// Frases breves para dejar libre la zona de calco, incluso en un teléfono.
+const traceTips = [
+  "Traza las guías sin apretar.",
+  "Encaja las formas grandes.",
+  "Comprueba las proporciones.",
+  "Sigue el contorno con trazos suaves.",
+  "Añade los rasgos principales.",
+  "Afina los detalles.",
+  "Sombrea con trazos ligeros.",
+  "Cruza trazos en las zonas oscuras.",
+  "Refuerza las sombras y reserva las luces.",
+];
+
+export function traceTip(step: number, style?: string) {
+  if (style === "Acuarela" && step >= 7)
+    return [
+      "Empieza con el color muy diluido.",
+      "Deja secar antes de añadir otra capa.",
+      "Realza los bordes con el pincel casi seco.",
+    ][step - 7];
+  return traceTips[step - 1];
+}

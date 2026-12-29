@@ -383,7 +383,13 @@ export function Gallery({
                         <button
                           disabled={!steps}
                           onClick={() =>
-                            steps && trace({ frames: steps, step: 9 })
+                            steps &&
+                            trace({
+                              frames: steps,
+                              step: 9,
+                              id: "plantilla-" + c.id,
+                              template: true,
+                            })
                           }
                         >
                           <Copy />

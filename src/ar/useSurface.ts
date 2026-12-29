@@ -16,7 +16,11 @@ import {
 } from "./surfaceTracker";
 
 type View = SurfacePose & { frame: Size; video: Size; aspect: number };
-const searching: SurfacePose = { status: "searching", quad: null };
+const searching: SurfacePose = {
+  status: "searching",
+  quad: null,
+  uncertain: false,
+};
 
 export function useSurface(
   video: RefObject<HTMLVideoElement | null>,
@@ -100,7 +104,8 @@ export function useSurface(
           if (
             prev?.video === videoSize &&
             prev.quad === pose.quad &&
-            prev.status === pose.status
+            prev.status === pose.status &&
+            prev.uncertain === pose.uncertain
           )
             return prev;
           return {
@@ -168,6 +173,11 @@ export function useSurface(
     fix,
     valid,
     status: view?.status ?? "searching",
+    uncertain: !!view?.uncertain,
+    turnAround: () => {
+      const quad = tracker.current?.turnAround();
+      if (quad) setView((prev) => prev && { ...prev, quad });
+    },
     points: mapping ? points.map(mapping.toStage) : [],
     outline: mapping ? (ordered ?? points).map(mapping.toStage) : [],
     editCorners: () =>

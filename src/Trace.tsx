@@ -1,16 +1,36 @@
-import { CameraRecorder } from "./CameraRecorder";
+import { CameraRecorder, useCameraRecorder } from "./CameraRecorder";
 import {
   Calibration,
+  CompactHelp,
   Corners,
   SurfaceControls,
   SurfaceStatus,
   TraceSteps,
   TraceArtwork,
+  Peek,
+  Unlock,
 } from "./TraceControls";
 import type { SurfaceMode } from "./ar/surfaceTracker";
 import { useSurface } from "./ar/useSurface";
-import { selectTraceStep, type TraceSource } from "./tracing";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  defaultFraming,
+  loadProgress,
+  saveProgress,
+  selectTraceStep,
+  type Framing,
+  type TraceSource,
+} from "./tracing";
+import { useScreenPlane } from "./useScreenPlane";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+  type SetStateAction,
+} from "react";
 import {
   Camera,
   ChevronRight,
@@ -33,7 +53,7 @@ import {
   VideoOff,
 } from "lucide-react";
 import { categories, categoryFor, type Category } from "./catalog";
-import { centered, transformReference } from "./crop";
+import { centered, transformReference, type Crop } from "./crop";
 import { decode } from "./engine";
 import { Templates, type Favorites } from "./Templates";
 import { usePhotoGestures } from "./usePhotoGestures";
@@ -69,6 +89,23 @@ type StudioProps = {
   create: (cat: Category) => void;
   localHint?: string;
 };
+
+async function photoId(file: File) {
+  try {
+    const hash = await crypto.subtle.digest(
+      "SHA-256",
+      await file.arrayBuffer(),
+    );
+    return (
+      "archivo-" +
+      Array.from(new Uint8Array(hash), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("")
+    );
+  } catch {
+    return undefined;
+  }
+}
 
 function Picker({
   back,
@@ -107,9 +144,11 @@ function Picker({
     pending.current = url;
     try {
       await decode(url);
+      // Identificador local y estable sin guardar la foto ni su nombre.
+      const id = await photoId(file);
       if (pending.current === url) {
         pending.current = "";
-        choose({ frames: [url], step: 1 });
+        choose({ frames: [url], step: 1, id });
       }
     } catch {
       URL.revokeObjectURL(url);
@@ -223,14 +262,19 @@ function Picker({
 }
 
 function Method({
-  src,
+  source,
   back,
   start,
 }: {
-  src: string;
+  source: TraceSource;
   back: () => void;
-  start: (camera: boolean) => void;
+  start: (camera: boolean, source: TraceSource) => void;
 }) {
+  const [last] = useState(() => loadProgress(source)?.step);
+  const [step, setStep] = useState(
+    source.template && last ? last : source.step,
+  );
+  const src = source.frames[step - 1];
   return (
     <div className="trace-method">
       <button onClick={back}>
@@ -238,24 +282,56 @@ function Method({
       </button>
       <h1>¿Cómo vas a calcar?</h1>
       <img src={src} alt="Imagen elegida para calcar" />
-      <button aria-label="Dibujar con cámara" onClick={() => start(true)}>
+      {source.template && (
+        <div
+          className="segments start-step"
+          role="group"
+          aria-label="Paso inicial"
+        >
+          <button aria-pressed={step === 1} onClick={() => setStep(1)}>
+            Desde el paso 1
+          </button>
+          <button aria-pressed={step === 9} onClick={() => setStep(9)}>
+            Dibujo completo (paso 9)
+          </button>
+        </div>
+      )}
+      {last &&
+        (source.template ? last !== 1 && last !== 9 : last !== source.step) && (
+          <button
+            className="resume"
+            aria-pressed={step === last}
+            onClick={() => setStep(step === last ? source.step : last)}
+          >
+            Continuar en el paso {last}
+          </button>
+        )}
+      <button
+        className="method-choice"
+        aria-label="Dibujar con cámara"
+        onClick={() => start(true, selectTraceStep(source, step))}
+      >
         <Camera />
         <span>
           Dibujar con cámara
           <small>
-            Apoya el teléfono sobre unos libros o un trípode. Mira la pantalla
-            mientras trazas sobre el papel.
+            Apoya el móvil en libros o un trípode y mira la pantalla al calcar.
+            Una pequeña marca junto a una esquina ayuda a reconocer los giros.
           </small>
         </span>
         <ChevronRight />
       </button>
-      <button aria-label="Dibujar en pantalla" onClick={() => start(false)}>
+      <button
+        className="method-choice"
+        aria-label="Dibujar en pantalla"
+        onClick={() => start(false, selectTraceStep(source, step))}
+      >
         <Tablet />
         <span>
           Dibujar en pantalla
           <small>
-            Sube el brillo y coloca una hoja fina sobre la pantalla para seguir
-            las líneas.
+            Sube el brillo y coloca una hoja fina sobre la pantalla. En iPhone y
+            iPad, Acceso guiado bloquea los gestos del sistema.
           </small>
         </span>
         <ChevronRight />
@@ -298,38 +374,90 @@ function Range({
   );
 }
 
+type BackGuard = { intercept: () => boolean };
+
 function Workspace({
   initialCamera,
   source,
   setStep,
   back,
   change,
-  locked,
-  setLocked,
+  guard,
+  hidden,
 }: {
   initialCamera: boolean;
   source: TraceSource;
   setStep: (step: number) => void;
   back: () => void;
   change: () => void;
-  locked: boolean;
-  setLocked: (v: boolean) => void;
+  guard: Ref<BackGuard>;
+  hidden: boolean;
 }) {
+  const [locked, setLocked] = useState(false);
+  const [left, setLeft] = useState(true);
   const [camera, setCamera] = useState(initialCamera);
-  const [grid, setGrid] = useState(false);
-  const [position, setPosition] = useState(centered);
-  const [angle, setAngle] = useState(0);
-  const [flipped, setFlipped] = useState(false);
-  const [opacity, setOpacity] = useState(initialCamera ? 55 : 100);
-  const [zoom, setZoom] = useState(1);
+  const [framing, setFraming] = useState<Framing>(
+    () => loadProgress(source) ?? defaultFraming(initialCamera),
+  );
+  const { grid, position, angle, flipped, opacity, zoom } = framing;
+  const [undo, setUndo] = useState<Framing>();
+  const [peek, setPeek] = useState(false);
+  function adjust(changes: Partial<Framing>) {
+    setFraming((prev) => ({ ...prev, ...changes }));
+  }
+  function setPosition(value: SetStateAction<Crop>) {
+    setFraming((prev) => ({
+      ...prev,
+      position: typeof value === "function" ? value(prev.position) : value,
+    }));
+  }
+
+  const persist = useEffectEvent(() =>
+    saveProgress(source.id, { ...framing, step: source.step }),
+  );
+  useEffect(() => {
+    const timer = window.setTimeout(persist, 200);
+    return () => clearTimeout(timer);
+  }, [framing, source.step]);
+  useLayoutEffect(() => {
+    window.addEventListener("pagehide", persist);
+    return () => {
+      window.removeEventListener("pagehide", persist);
+      persist();
+    };
+  }, []);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(undefined), 5000);
+    return () => clearTimeout(timer);
+  }, [undo]);
+
   const [mode, setMode] = useState<SurfaceMode | null>(null);
   const [fixed, setFixed] = useState(false);
   const [adjusting, setAdjusting] = useState(false);
-  const { video, unavailable } = useTracingDevices(camera);
+  const recorder = useCameraRecorder();
+  const { video, unavailable, retry, digitalZoom } = useTracingDevices(
+    camera,
+    zoom,
+    recorder.stop,
+  );
   const { workspace, expanded, toggle } = useFullScreen();
-  const surface = useSurface(video, unavailable ? null : mode, zoom);
+  const surface = useSurface(video, unavailable ? null : mode, digitalZoom);
   const { plane, marking } = surface;
-  const gestures = usePhotoGestures(setPosition, transformReference, plane);
+  const screen = useScreenPlane(surface.stage, !camera);
+  const gestures = usePhotoGestures(
+    setPosition,
+    transformReference,
+    plane ?? screen.plane,
+  );
+  useImperativeHandle(guard, () => ({
+    intercept() {
+      if (recorder.guard(back) || locked) return true;
+      if (!expanded) return false;
+      void toggle();
+      return true;
+    },
+  }));
   const movable =
     !unavailable && !locked && !fixed && !marking && (!mode || !!plane);
   const calibrating = !!mode && !plane;
@@ -353,18 +481,18 @@ function Workspace({
   }
   function switchMode(project: boolean) {
     if (camera === project) return;
-    setCamera(project);
-    changeSurface(null);
-    setZoom(1);
-    setOpacity(project ? 55 : 100);
+    function switchTo() {
+      setLocked(false);
+      setCamera(project);
+      changeSurface(null);
+      setUndo(undefined);
+      adjust({ opacity: project ? 55 : 100 });
+    }
+    if (!recorder.guard(switchTo)) switchTo();
   }
   function reset() {
-    setPosition(centered);
-    setFlipped(false);
-    setAngle(0);
-    setOpacity(camera ? 55 : 100);
-    setZoom(1);
-    setGrid(false);
+    setUndo(framing);
+    setFraming(defaultFraming(camera));
   }
   const lock = (
     <button className="lock" onClick={() => setLocked(true)}>
@@ -374,7 +502,11 @@ function Workspace({
   );
   const scale = position.zoom;
   const steps = (
-    <TraceSteps source={source} setStep={setStep} compact={expanded} />
+    <TraceSteps
+      source={source}
+      setStep={setStep}
+      compact={expanded || locked}
+    />
   );
   return (
     <div
@@ -385,16 +517,26 @@ function Workspace({
         (expanded ? " expanded" : "")
       }
       ref={workspace}
+      hidden={hidden}
+      inert={hidden}
     >
       {!expanded && (
-        <div className="trace-top">
+        <div className="trace-top" inert={locked} aria-hidden={locked}>
           <div className="trace-heading">
-            <button onClick={back}>
+            <button
+              onClick={() => {
+                if (!recorder.guard(back)) back();
+              }}
+            >
               <ChevronLeft />
               Volver
             </button>
             <h1>Modo calco</h1>
-            <button onClick={change}>
+            <button
+              onClick={() => {
+                if (!recorder.guard(change)) change();
+              }}
+            >
               <Images />
               Cambiar
             </button>
@@ -428,7 +570,7 @@ function Workspace({
         className={
           "trace-stage" +
           (camera ? " with-camera" : "") +
-          (marking ? " marking" : mode === "paper" ? " paper" : "")
+          (marking ? " marking" : "")
         }
         {...gestures}
         onPointerDown={
@@ -467,24 +609,24 @@ function Workspace({
             muted
             playsInline
             autoPlay
-            style={{ transform: `scale(${zoom})` }}
+            style={{ transform: `scale(${digitalZoom})` }}
           />
         )}
         {unavailable ? (
           <div className="camera-error" role="alert">
             <VideoOff />
             <h2>No se pudo abrir la cámara</h2>
-            <p>
-              Comprueba que tienes una cámara disponible y que el navegador
-              tiene permiso para usarla.
-            </p>
+            <p>{unavailable}</p>
             <button
               className="primary"
               onClick={() => {
                 setLocked(false);
-                switchMode(false);
+                retry();
               }}
             >
+              Reintentar
+            </button>
+            <button onClick={() => switchMode(false)}>
               Usar Calco en pantalla
             </button>
           </div>
@@ -496,32 +638,85 @@ function Workspace({
                 angle={angle}
                 position={position}
                 flipped={flipped}
-                opacity={opacity}
+                opacity={
+                  peek
+                    ? 0
+                    : surface.status === "holding"
+                      ? opacity * 0.72
+                      : opacity
+                }
                 projection={plane?.style}
+                screen={screen.plane?.style}
+                camera={camera}
               />
             )}
-            {marking && <Corners surface={surface} />}
-            {camera && <CameraRecorder video={video} />}
+            {marking && !locked && <Corners surface={surface} />}
+            {camera && !locked && !calibrating && <Peek set={setPeek} />}
             {grid && !camera && (
               <div className="trace-grid" aria-hidden="true" />
             )}
           </>
         )}
+        {camera && (
+          <CameraRecorder
+            recorder={recorder}
+            digital={digitalZoom > 1}
+            hidden={locked || !!unavailable}
+            start={() =>
+              recorder.start(video.current?.srcObject as MediaStream | null)
+            }
+          />
+        )}
+        {!locked &&
+          !fixed &&
+          !unavailable &&
+          !calibrating &&
+          (undo || screen.notice) && (
+            <div
+              className="trace-notice"
+              role="status"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              {undo ? (
+                <>
+                  Encuadre restablecido
+                  <button
+                    onClick={() => {
+                      setFraming(undo);
+                      setUndo(undefined);
+                    }}
+                  >
+                    Deshacer
+                  </button>
+                </>
+              ) : (
+                <>
+                  Se ha mantenido el tamaño
+                  <button onClick={screen.refit}>Ajustar a la pantalla</button>
+                </>
+              )}
+            </div>
+          )}
       </div>
-      {locked && mode && !expanded && !unavailable && (
+      {recorder.dialogs}
+      {(expanded || locked) && !unavailable && (
         <div className="trace-compact">
-          <SurfaceStatus surface={surface} />
+          {steps}
+          {mode && <SurfaceStatus surface={surface} />}
+          {expanded && mode && (
+            <CompactHelp surface={surface} locked={locked} />
+          )}
         </div>
       )}
       {!unavailable && (
         <>
           {expanded ? (
             <>
-              <div className="trace-compact">
-                {steps}
-                {mode && <SurfaceStatus surface={surface} />}
-              </div>
-              <div className="trace-floating">
+              <div
+                className="trace-floating"
+                inert={locked}
+                aria-hidden={locked}
+              >
                 <button
                   aria-label="Salir de pantalla completa"
                   onClick={toggle}
@@ -532,8 +727,8 @@ function Workspace({
               </div>
             </>
           ) : (
-            <div className="trace-tools">
-              {steps}
+            <div className="trace-tools" inert={locked} aria-hidden={locked}>
+              <TraceSteps source={source} setStep={setStep} compact={false} />
               {calibrating ? (
                 <Calibration surface={surface} />
               ) : (
@@ -544,7 +739,7 @@ function Workspace({
                       min={10}
                       max={100}
                       value={opacity}
-                      set={setOpacity}
+                      set={(opacity) => adjust({ opacity })}
                     />
                     {(!mode || adjusting) && (
                       <>
@@ -564,7 +759,7 @@ function Workspace({
                           max={180}
                           value={angle}
                           disabled={fixed}
-                          set={setAngle}
+                          set={(angle) => adjust({ angle })}
                         />
                       </>
                     )}
@@ -588,23 +783,24 @@ function Workspace({
                     <button
                       disabled={fixed}
                       aria-pressed={flipped}
-                      onClick={() => setFlipped(!flipped)}
+                      onClick={() => adjust({ flipped: !flipped })}
                     >
                       <FlipHorizontal />
                       Voltear
                     </button>
                     {camera ? (
                       <button
+                        disabled={fixed}
                         aria-label="Zoom de cámara"
                         aria-pressed={zoom === 2}
-                        onClick={() => setZoom(zoom === 1 ? 2 : 1)}
+                        onClick={() => adjust({ zoom: zoom === 1 ? 2 : 1 })}
                       >
                         <b>{zoom}x</b>Zoom
                       </button>
                     ) : (
                       <button
                         aria-pressed={grid}
-                        onClick={() => setGrid(!grid)}
+                        onClick={() => adjust({ grid: !grid })}
                       >
                         <Grid3X3 />
                         Cuadrícula
@@ -620,16 +816,14 @@ function Workspace({
                     </button>
                   </div>
                   <div className="trace-locks">
-                    {mode && (
-                      <button
-                        className="position-lock"
-                        aria-pressed={fixed}
-                        onClick={() => setFixed(!fixed)}
-                      >
-                        {fixed ? <LockKeyholeOpen /> : <Move />}
-                        {fixed ? "Ajustar posición" : "Bloquear posición"}
-                      </button>
-                    )}
+                    <button
+                      className="position-lock"
+                      aria-pressed={fixed}
+                      onClick={() => setFixed(!fixed)}
+                    >
+                      {fixed ? <LockKeyholeOpen /> : <Move />}
+                      {fixed ? "Ajustar posición" : "Bloquear posición"}
+                    </button>
                     {lock}
                   </div>
                 </>
@@ -637,14 +831,11 @@ function Workspace({
             </div>
           )}
           {locked && (
-            <button
-              className="unlock"
-              autoFocus
-              onClick={() => setLocked(false)}
-            >
-              <LockKeyholeOpen />
-              Desbloquear
-            </button>
+            <Unlock
+              left={left}
+              move={() => setLeft(!left)}
+              unlock={() => setLocked(false)}
+            />
           )}
         </>
       )}
@@ -663,14 +854,16 @@ export function Trace({
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [source, setSource] = useState(initial);
-  const src = source?.frames[source.step - 1] ?? "";
-  const [locked, setLocked] = useState(false);
-  const [stage, setStage] = useState<"picker" | "method" | "workspace">(
-    initial ? "method" : "picker",
-  );
-  const [camera, setCamera] = useState(false);
-  const [fromPicker, setFromPicker] = useState(false);
+  const [choice, setChoice] = useState(initial);
+  const [picking, setPicking] = useState(!initial);
+  const [session, setSession] = useState<{
+    source: TraceSource;
+    camera: boolean;
+    fromPicker: boolean;
+    key: number;
+  }>();
+  const guard = useRef<BackGuard>(null);
+  const stage = choice ? "method" : picking ? "picker" : "workspace";
   useLayoutEffect(() => {
     dialog.current!.scrollTop = 0;
   }, [stage]);
@@ -679,19 +872,59 @@ export function Trace({
     node.showModal();
     return () => node.close();
   }, []);
+
+  const upload = session?.source.frames[0];
   useEffect(
     () => () => {
-      if (src.startsWith("blob:")) URL.revokeObjectURL(src);
+      if (upload?.startsWith("blob:")) URL.revokeObjectURL(upload);
     },
-    [src],
+    [upload],
   );
-  function back() {
-    if (stage === "picker" && src) setStage("workspace");
-    else if (stage === "method" && fromPicker) {
-      setSource(null);
-      setStage("picker");
-    } else close();
+
+  function exitWorkspace() {
+    if (!session?.fromPicker) {
+      close();
+      return false;
+    }
+    setSession(undefined);
+    setPicking(true);
+    return true;
   }
+  function back() {
+    if (stage === "workspace") {
+      if (guard.current?.intercept()) return true;
+      return exitWorkspace();
+    }
+    if (choice && picking) {
+      const url = choice.frames[0];
+      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      setChoice(null);
+      return true;
+    }
+    if (picking && session) {
+      setPicking(false);
+      return true;
+    }
+    close();
+    return false;
+  }
+
+  // Una sola entrada mientras el estudio está abierto. Al deslizar hacia
+  // atrás, sólo se repone si seguimos dentro (incluida la vista previa).
+  const onBack = useEffectEvent(back);
+  useEffect(() => {
+    const keep = () => history.pushState({ ...history.state, trazo: true }, "");
+    const pop = () => {
+      if (onBack()) keep();
+    };
+    if (!history.state?.trazo) keep();
+    window.addEventListener("popstate", pop);
+    return () => {
+      window.removeEventListener("popstate", pop);
+      if (history.state?.trazo) history.back();
+    };
+  }, []);
+
   return (
     <dialog
       ref={dialog}
@@ -699,40 +932,51 @@ export function Trace({
       aria-label="Modo calco"
       onCancel={(event) => {
         event.preventDefault();
-        if (!locked) back();
+        back();
       }}
     >
-      {stage === "picker" ? (
-        <Picker
-          create={create}
-          localHint={localHint}
-          favorites={favorites}
-          back={back}
-          choose={(next) => {
-            setSource(next);
-            setFromPicker(true);
-            setStage("method");
-          }}
+      {session && (
+        <Workspace
+          key={session.key}
+          initialCamera={session.camera}
+          hidden={stage !== "workspace"}
+          guard={guard}
+          source={session.source}
+          setStep={(step) =>
+            setSession({
+              ...session,
+              source: selectTraceStep(session.source, step),
+            })
+          }
+          back={exitWorkspace}
+          change={() => setPicking(true)}
         />
-      ) : stage === "method" ? (
+      )}
+      {choice ? (
         <Method
-          src={src}
+          source={choice}
           back={back}
-          start={(project) => {
-            setCamera(project);
-            setStage("workspace");
+          start={(camera, source) => {
+            setSession({
+              source,
+              camera,
+              fromPicker: picking,
+              key: (session?.key ?? 0) + 1,
+            });
+            setChoice(null);
+            setPicking(false);
           }}
         />
       ) : (
-        <Workspace
-          initialCamera={camera}
-          locked={locked}
-          setLocked={setLocked}
-          source={source!}
-          setStep={(step) => setSource(selectTraceStep(source!, step))}
-          back={back}
-          change={() => setStage("picker")}
-        />
+        picking && (
+          <Picker
+            create={create}
+            localHint={localHint}
+            favorites={favorites}
+            back={back}
+            choose={setChoice}
+          />
+        )
       )}
     </dialog>
   );

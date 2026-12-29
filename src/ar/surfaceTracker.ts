@@ -12,6 +12,7 @@ export type SurfaceMode = "paper" | "marks";
 export type SurfacePose = {
   status: "searching" | "anchored" | "holding" | "untextured";
   quad: Quad | null;
+  uncertain?: boolean;
 };
 
 // Un adaptador nativo puede aportar sus propias muestras. La salida siempre
@@ -20,6 +21,7 @@ export interface SurfaceTracker<Sample = GrayFrame> {
   update(sample: Sample): SurfacePose;
   anchor(sample: Sample, quad: Quad): SurfacePose;
   reset(): void;
+  turnAround(): Quad | null;
 }
 
 function smooth(last: Quad, current: Quad) {
@@ -33,34 +35,74 @@ function smooth(last: Quad, current: Quad) {
   }) as Quad;
 }
 
+// Compara con el último fotograma fiable, no con el fallo anterior. Así un
+// paneo que termina sobre una mesa lisa no se confunde con una cámara quieta.
+export function stillScene(a: GrayFrame, b: GrayFrame) {
+  if (a.width !== b.width || a.height !== b.height) return false;
+  let changed = 0,
+    samples = 0;
+  for (let y = 4; y < a.height; y += 8)
+    for (let x = 4; x < a.width; x += 8) {
+      const i = y * a.width + x;
+      if (Math.abs(a.data[i] - b.data[i]) > 18) changed++;
+      samples++;
+    }
+  return changed < samples * 0.035;
+}
+
+function opposite(q: Quad): Quad {
+  return [q[2], q[3], q[0], q[1]];
+}
+
 export class WebSurfaceTracker implements SurfaceTracker {
   private pose: Quad | null = null;
   private raw: Quad | null = null;
   private pending: Quad | null = null;
   private reference: ReturnType<typeof captureReference> | null = null;
   private lost = 0;
+  private remembered: Quad | null = null;
+  private seenAt = 0;
+  private reliable: GrayFrame | null = null;
+  private uncertain = false;
 
   constructor(private mode: SurfaceMode) {}
 
   reset() {
     this.pose = this.raw = this.pending = null;
-    this.reference = null;
+    this.reference = this.reliable = this.remembered = null;
+    this.uncertain = false;
     this.lost = 0;
   }
 
   anchor(frame: GrayFrame, q: Quad): SurfacePose {
     this.reset();
     if (!validQuad(q, 100)) return { status: "searching", quad: null };
-    this.reference = captureReference(blur(frame), q, this.mode === "paper");
+    this.reliable = blur(frame);
+    this.reference = captureReference(this.reliable, q, this.mode === "paper");
     this.pose = this.raw = q.map(({ x, y }) => ({ x, y })) as Quad;
+    this.remembered = this.raw;
+    this.seenAt = performance.now();
     return {
       status: this.reference.textured ? "anchored" : "untextured",
       quad: this.pose,
     };
   }
 
-  private hold(): SurfacePose {
-    if (this.pose && ++this.lost <= 3)
+  turnAround() {
+    if (!this.uncertain || !this.pose || !this.raw) return null;
+    this.pose = opposite(this.pose);
+    this.remembered = this.raw = opposite(this.raw);
+    this.pending = null;
+    return this.pose;
+  }
+
+  private hold(frame: GrayFrame, age: number): SurfacePose {
+    if (
+      this.pose &&
+      ++this.lost <= 12 &&
+      age < 850 &&
+      (this.lost <= 3 || (this.reliable && stillScene(this.reliable, frame)))
+    )
       return { status: "holding", quad: this.pose };
     this.raw = this.pose = null;
     return { status: "searching", quad: null };
@@ -72,25 +114,36 @@ export class WebSurfaceTracker implements SurfaceTracker {
     const image = blur(frame);
     const detected =
       this.mode === "paper" ? detectWhitePaper(image) : detectMarks(image);
-    const q = this.reference
-      ? relocalize(this.reference, image, detected, this.raw)
-      : detected;
+    const now = performance.now();
+    const age = now - this.seenAt;
+    // Un intervalo largo sin fotogramas (pestaña oculta) también es una pérdida.
+    if (age > 4000) this.raw = this.pose = this.remembered = null;
+    const match = this.reference
+      ? relocalize(this.reference, image, detected, this.raw, this.remembered)
+      : null;
+    const q = this.reference ? match?.q : detected;
     const jump = Math.max(frame.width, frame.height) * 0.09;
     const pending = this.pending;
     this.pending = null;
-    if (!q) return this.hold();
+    if (!q) return this.hold(image, age);
     if (!this.raw || movement(this.raw, q) > jump) {
       if (!pending || movement(pending, q) > Math.max(4, jump * 0.4)) {
         this.pending = q;
-        return this.hold();
+        return this.hold(image, age);
       }
       // La adquisición inicial es la única que captura una referencia.
       if (!this.reference) return this.anchor(frame, q);
       this.pose = null;
     }
+    this.uncertain =
+      !!match?.ambiguous && (this.uncertain || this.lost > 0 || !this.pose);
     this.lost = 0;
-    this.raw = q;
+    this.seenAt = now;
+    this.reliable = image;
+    this.remembered = this.raw = q;
     this.pose = this.pose ? smooth(this.pose, q) : q;
-    return { status: "anchored", quad: this.pose };
+    return this.uncertain
+      ? { status: "anchored", quad: this.pose, uncertain: true }
+      : { status: "anchored", quad: this.pose };
   }
 }

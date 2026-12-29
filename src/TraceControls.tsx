@@ -1,6 +1,7 @@
-import type { CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { traceTip } from "./catalog";
 import type { Crop } from "./crop";
-import { referenceStyle, type TraceSource } from "./tracing";
+import { removePaper, referenceStyle, type TraceSource } from "./tracing";
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,6 +9,9 @@ import {
   Scan,
   Check,
   PencilLine,
+  LockKeyholeOpen,
+  ArrowLeftRight,
+  Eye,
 } from "lucide-react";
 import type { useSurface } from "./ar/useSurface";
 import type { SurfaceMode } from "./ar/surfaceTracker";
@@ -22,37 +26,50 @@ export function TraceSteps({
   compact: boolean;
 }) {
   const { step, frames } = source;
+  const [tips, showTips] = useState(true);
   if (frames.length !== 9) return null;
   return (
-    <div className="trace-steps" role="group" aria-label="Pasos del calco">
-      <button
-        aria-label="Paso anterior"
-        disabled={step === 1}
-        onClick={() => setStep(step - 1)}
-      >
-        <ChevronLeft />
-      </button>
-      <strong aria-live="polite">Paso {step} / 9</strong>
-      <button
-        aria-label="Paso siguiente"
-        disabled={step === 9}
-        onClick={() => setStep(step + 1)}
-      >
-        <ChevronRight />
-      </button>
+    <>
+      <div className="trace-steps" role="group" aria-label="Pasos del calco">
+        <button
+          aria-label="Paso anterior"
+          disabled={step === 1}
+          onClick={() => setStep(step - 1)}
+        >
+          <ChevronLeft />
+        </button>
+        <strong aria-live="polite">Paso {step} / 9</strong>
+        <button
+          aria-label="Paso siguiente"
+          disabled={step === 9}
+          onClick={() => setStep(step + 1)}
+        >
+          <ChevronRight />
+        </button>
+        {!compact && (
+          <div className="trace-dots">
+            {frames.map((_, i) => (
+              <button
+                key={i}
+                aria-label={"Ir al paso " + (i + 1)}
+                aria-current={step === i + 1 ? "step" : undefined}
+                onClick={() => setStep(i + 1)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
       {!compact && (
-        <div className="trace-dots">
-          {frames.map((_, i) => (
-            <button
-              key={i}
-              aria-label={"Ir al paso " + (i + 1)}
-              aria-current={step === i + 1 ? "step" : undefined}
-              onClick={() => setStep(i + 1)}
-            />
-          ))}
-        </div>
+        <button
+          className="step-tip"
+          aria-expanded={tips}
+          title={tips ? "Ocultar consejos" : "Mostrar consejos"}
+          onClick={() => showTips(!tips)}
+        >
+          {tips ? traceTip(step, source.style) : "Mostrar consejos"}
+        </button>
       )}
-    </div>
+    </>
   );
 }
 
@@ -98,6 +115,9 @@ export function SurfaceControls({
       ) : (
         <div className="surface-actions">
           <SurfaceStatus surface={surface} />
+          {surface.uncertain && (
+            <button onClick={surface.turnAround}>Girar 180°</button>
+          )}
           {mode === "marks" && surface.plane && (
             <button onClick={surface.editCorners} aria-label="Editar esquinas">
               <PencilLine />
@@ -133,6 +153,42 @@ export function SurfaceStatus({ surface: s }: { surface: Surface }) {
     >
       {text}
     </span>
+  );
+}
+
+export function CompactHelp({
+  surface: s,
+  locked,
+}: {
+  surface: Surface;
+  locked?: boolean;
+}) {
+  if (s.plane && !s.uncertain) return null;
+  if (s.marking && locked)
+    return (
+      <div className="compact-help">
+        Desbloquea la pantalla para marcar las esquinas.
+      </div>
+    );
+  return (
+    <div className="compact-help">
+      {s.uncertain ? (
+        <button onClick={s.turnAround}>Girar 180°</button>
+      ) : (
+        <>
+          {s.failure
+            ? "No se puede leer el vídeo"
+            : s.marking
+              ? "Marca las cuatro esquinas"
+              : "Enseña las cuatro esquinas"}
+          {s.marking && s.valid ? (
+            <button onClick={s.fix}>Fijar área</button>
+          ) : (
+            <button onClick={s.reset}>Recalibrar</button>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -226,6 +282,8 @@ export function TraceArtwork({
   flipped,
   opacity,
   projection,
+  screen,
+  camera,
 }: {
   source: TraceSource;
   position: Crop;
@@ -233,18 +291,158 @@ export function TraceArtwork({
   flipped: boolean;
   opacity: number;
   projection?: CSSProperties;
+  screen?: CSSProperties;
+  camera?: boolean;
 }) {
+  const src = source.frames[source.step - 1];
+  const drawing = camera && source.frames.length === 9;
+  const [ink, setInk] = useState<{ src: string; url: string }>();
+  useEffect(() => {
+    setInk(undefined);
+    if (!drawing) return;
+    let active = true;
+    let url = "";
+    const img = new Image();
+    img.onload = () => {
+      if (!active) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0);
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      removePaper(pixels.data);
+      ctx.putImageData(pixels, 0, 0);
+      canvas.toBlob((blob) => {
+        if (!active || !blob) return;
+        url = URL.createObjectURL(blob);
+        setInk({ src, url });
+      });
+    };
+    img.src = src;
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [drawing, src]);
+  const transparent = drawing && ink?.src === src ? ink.url : null;
   return (
     <div
-      className={projection ? "trace-plane projected" : "trace-plane"}
-      style={projection}
+      className={
+        "trace-plane" +
+        (projection ? " projected" : "") +
+        (drawing && !transparent ? " blend" : "")
+      }
+      style={projection ?? screen}
     >
       <img
-        src={source.frames[source.step - 1]}
+        src={transparent || src}
         draggable={false}
         alt="Plantilla para calcar"
         style={referenceStyle(position, angle, flipped, opacity)}
       />
     </div>
+  );
+}
+
+export function Unlock({
+  unlock,
+  left,
+  move,
+}: {
+  unlock: () => void;
+  left: boolean;
+  move: () => void;
+}) {
+  const [holding, setHolding] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  function cancel() {
+    clearTimeout(timer.current);
+    setHolding(false);
+  }
+  useEffect(() => {
+    window.addEventListener("blur", cancel);
+    document.addEventListener("visibilitychange", cancel);
+    return () => {
+      window.removeEventListener("blur", cancel);
+      document.removeEventListener("visibilitychange", cancel);
+      clearTimeout(timer.current);
+    };
+  }, []);
+  return (
+    <div className={"unlock-bar" + (left ? " left" : "")}>
+      <button
+        className="unlock"
+        autoFocus
+        aria-label="Desbloquear"
+        aria-description="Mantén pulsado un segundo o usa Intro o la barra espaciadora."
+        data-holding={holding}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || !e.isPrimary) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setHolding(true);
+          timer.current = window.setTimeout(unlock, 1000);
+        }}
+        onPointerUp={cancel}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
+        onBlur={cancel}
+        onContextMenu={(e) => e.preventDefault()}
+        onClick={(e) => {
+          if (e.detail === 0) unlock();
+        }}
+      >
+        <LockKeyholeOpen /> Mantén para desbloquear
+      </button>
+      <button
+        aria-label={"Mover a la " + (left ? "derecha" : "izquierda")}
+        onClick={move}
+      >
+        <ArrowLeftRight />
+      </button>
+    </div>
+  );
+}
+
+export function Peek({ set }: { set: (value: boolean) => void }) {
+  const hint = "Mantén pulsado para ver tu papel";
+  useEffect(() => {
+    const end = () => set(false);
+    window.addEventListener("blur", end);
+    document.addEventListener("visibilitychange", end);
+    return () => {
+      end();
+      window.removeEventListener("blur", end);
+      document.removeEventListener("visibilitychange", end);
+    };
+  }, [set]);
+  return (
+    <button
+      className="trace-peek"
+      aria-label={hint}
+      title={hint}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        if (e.button !== 0 || !e.isPrimary) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        set(true);
+      }}
+      onPointerCancel={() => set(false)}
+      onPointerUp={() => set(false)}
+      onLostPointerCapture={() => set(false)}
+      onBlur={() => set(false)}
+      onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === " " || e.key === "Enter") set(true);
+      }}
+      onKeyUp={() => set(false)}
+    >
+      <Eye />{" "}
+      <span>
+        Ver papel<small>Mantén pulsado</small>
+      </span>
+    </button>
   );
 }

@@ -58,8 +58,13 @@ export function Templates({
             src
               ? choose(
                   !photos && steps
-                    ? { frames: steps, step: 9 }
-                    : { frames: [src], step: 1 },
+                    ? {
+                        frames: steps,
+                        step: 9,
+                        id: "plantilla-" + c.id,
+                        template: true,
+                      }
+                    : { frames: [src], step: 1, id: "foto-" + c.id },
                 )
               : retry()
           }

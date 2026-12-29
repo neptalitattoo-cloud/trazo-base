@@ -96,6 +96,7 @@ function identify(
   frame: GrayFrame,
   detected: Quad,
   last: Quad | null,
+  remembered: Quad | null,
 ) {
   const options = [];
   for (let turn = 0; turn < 4; turn++) {
@@ -110,23 +111,40 @@ function identify(
   options.sort((a, b) => b.quality - a.quality);
   if (!options.length) return null;
   const [best, other] = options;
-  if (!other || best.quality > other.quality + 0.45) return best.q;
+  if (!other || best.quality > other.quality + 0.45)
+    return { q: best.q, ambiguous: false };
 
-  // Con marcas simétricas la continuidad sólo sirve mientras haya seguimiento.
-  // Tras una pérdida real no inventamos una orientación por proximidad.
-  if (!last) return null;
-  const near = options.filter(({ q }) =>
-    q.every((p, i) => {
-      const j = (i + 1) % 4,
-        a = last[i],
-        b = last[j];
-      const cos =
-        ((b.x - a.x) * (q[j].x - p.x) + (b.y - a.y) * (q[j].y - p.y)) /
-        (distance(a, b) * distance(p, q[j]));
-      return cos > 0.88;
-    }),
-  );
-  return near.length === 1 ? near[0].q : null;
+  // Sólo comparamos las orientaciones empatadas que superaron las mismas
+  // pruebas de apariencia. Una detección geométrica por sí sola no basta.
+  const prior = last ?? remembered;
+  if (!prior) return null;
+  const tied = options.filter((o) => best.quality - o.quality <= 0.45);
+  const ranked = tied
+    .map(({ q, corners, detail }) => {
+      let alignment = 0,
+        min = 1;
+      q.forEach((p, i) => {
+        const j = (i + 1) % 4,
+          a = prior[i],
+          b = prior[j];
+        const cos =
+          ((b.x - a.x) * (q[j].x - p.x) + (b.y - a.y) * (q[j].y - p.y)) /
+          (distance(a, b) * distance(p, q[j]));
+        alignment += cos;
+        min = Math.min(min, cos);
+      });
+      return { q, corners, detail, alignment, min };
+    })
+    .sort((a, b) => b.alignment - a.alignment);
+  const nearest = ranked[0];
+  if (last && nearest.min > 0.88) return { q: nearest.q, ambiguous: true };
+  if (
+    !remembered ||
+    ref.context.length ||
+    ranked.some((o) => o.corners !== 4 || o.detail)
+  )
+    return null;
+  return { q: nearest.q, ambiguous: true, fallback: true };
 }
 
 export function relocalize(
@@ -134,11 +152,16 @@ export function relocalize(
   frame: GrayFrame,
   detected: Quad | null,
   last: Quad | null,
+  remembered: Quad | null,
 ) {
-  if (detected) {
-    const pose = identify(ref, frame, detected, last);
-    if (pose) return pose;
-  }
+  const match = detected && identify(ref, frame, detected, last, remembered);
+  if (match && !match.fallback) return match;
+  // Antes de recurrir al recuerdo, intenta recuperar la pose con textura.
+  const q = fromTexture(ref, frame, last);
+  return q ? { q, ambiguous: false } : match;
+}
+
+function fromTexture(ref: Reference, frame: GrayFrame, last: Quad | null) {
   if (last) {
     const h = computeHomography(ref.quad, last);
     const local = trackPatches(frame, ref.corners, last, last, 10);

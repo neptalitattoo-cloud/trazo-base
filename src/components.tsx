@@ -275,6 +275,13 @@ export function Viewer({
   const held = useRef(false),
     pressedAt = useRef(0);
   const tips = stepsFor(categoryFor(d.cat), d.style);
+  const traceStep = (step: number) =>
+    trace({
+      frames: d.frames,
+      step,
+      style: d.style,
+      id: d.id ? "dibujo-" + d.id : "plantilla-" + d.cat,
+    });
   const choose = (m: CompareMode) => setMode(mode === m ? "none" : m);
   return (
     <div className={"viewer" + (vertical ? " vertical" : "")}>
@@ -362,10 +369,7 @@ export function Viewer({
               Foto original
             </button>
             {!vertical && (
-              <button
-                className="trace-step"
-                onClick={() => trace({ frames: d.frames, step })}
-              >
+              <button className="trace-step" onClick={() => traceStep(step)}>
                 <Copy />
                 Calcar
               </button>
@@ -423,10 +427,7 @@ export function Viewer({
                 setPos={setPos}
               />
               {vertical && (
-                <button
-                  className="trace-step"
-                  onClick={() => trace({ frames: d.frames, step: i + 1 })}
-                >
+                <button className="trace-step" onClick={() => traceStep(i + 1)}>
                   <Copy />
                   Calcar
                 </button>

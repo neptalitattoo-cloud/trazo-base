@@ -134,3 +134,30 @@ describe("Grabación de la cámara", () => {
     expect(elapsed(125)).toBe("02:05");
   });
 });
+
+it("conserva los fragmentos anteriores al error y espera al último", async () => {
+  const finish = vi.fn();
+  recordCamera(camera, finish);
+  const r = Recorder.current;
+  r.data("primero");
+  r.onerror?.();
+  expect(finish).not.toHaveBeenCalled();
+  r.data("último");
+  r.onstop?.();
+  expect(finish).toHaveBeenCalledTimes(1);
+  expect(await finish.mock.calls[0][0].text()).toBe("primeroúltimo");
+});
+
+it("recupera lo grabado si falla la orden de detener", async () => {
+  const finish = vi.fn();
+  const recording = recordCamera(camera, finish) as Recording;
+  const r = Recorder.current;
+  r.data("vídeo");
+  r.stop.mockImplementation(() => {
+    throw new Error("cámara desconectada");
+  });
+  recording.stop();
+  r.onstop?.();
+  expect(finish).toHaveBeenCalledTimes(1);
+  expect(await finish.mock.calls[0][0].text()).toBe("vídeo");
+});

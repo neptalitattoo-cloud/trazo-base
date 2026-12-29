@@ -1,3 +1,4 @@
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { pinch } from "./touch";
 import { test, expect, type Page } from "@playwright/test";
 
@@ -146,7 +147,7 @@ test("Estudio distingue las nueve capas de una plantilla y una foto suelta", asy
   await width(page);
 });
 
-type Scene = "paper" | "marks" | "blank" | "covered" | "ink";
+type Scene = "paper" | "marks" | "blank" | "covered" | "ink" | "plain";
 async function syntheticCamera(page: Page) {
   await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -171,6 +172,11 @@ async function syntheticCamera(page: Page) {
         [200 + w + dx, h * 0.82],
         [200 - w * 0.8 + dx, h * 0.9],
       ];
+      if (scene === "plain") {
+        c.fillStyle = "#ffffff";
+        c.fillRect(64 + dx, 90, 272, 180);
+        return;
+      }
       if (scene === "ink") {
         c.fillStyle = "#151515";
         c.fillRect(160, 168, 80, 24);
@@ -206,16 +212,41 @@ async function syntheticCamera(page: Page) {
       value: {
         getUserMedia: async () => {
           draw();
-          const feed = canvas.captureStream(20);
-          const [track] = feed.getVideoTracks();
-          // En WebKit el flujo puede tardar en activarse. Mantén la fuente
-          // mientras la pista exista, también durante el arranque del vídeo.
-          function paint() {
-            if (track.readyState === "ended") return;
-            draw();
-            requestAnimationFrame(paint);
+          const feed = canvas.captureStream(0);
+          const track =
+            feed.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+          if (document.body.dataset.hardware) {
+            let zoom = 1;
+            Object.defineProperties(track, {
+              getCapabilities: { value: () => ({ zoom: { min: 1, max: 3 } }) },
+              getSettings: { value: () => ({ zoom }) },
+              applyConstraints: {
+                value: async ({
+                  advanced,
+                }: {
+                  advanced: { zoom: number }[];
+                }) => {
+                  zoom = advanced[0].zoom;
+                  document.body.dataset.zoom = String(zoom);
+                },
+              },
+            });
           }
-          requestAnimationFrame(paint);
+          // Entrega los fotogramas explícitamente a 20 fps, sin competir con
+          // el reloj de animación del analizador. En WebKit un cambio de escena
+          // podía quedarse en el canvas sin llegar al vídeo de captureStream.
+          function paint() {
+            if (track.readyState === "ended") {
+              clearInterval(timer);
+              document.removeEventListener("cambiarEscena", paint);
+              return;
+            }
+            draw();
+            track.requestFrame();
+          }
+          const timer = window.setInterval(paint, 50);
+          document.addEventListener("cambiarEscena", paint);
+          paint();
           return feed;
         },
       },
@@ -227,6 +258,7 @@ async function scene(page: Page, value: Scene, dx = 0) {
     ({ value, dx }) => {
       document.body.dataset.scene = value;
       document.body.dataset.dx = String(dx);
+      document.dispatchEvent(new Event("cambiarEscena"));
     },
     { value, dx },
   );
@@ -554,7 +586,7 @@ test("Graba solo los píxeles de la cámara y permite detener el vídeo con la p
       url,
     ),
   ).toBe(true);
-  await button(page, "Desbloquear").click();
+  await button(page, "Desbloquear").press("Enter");
   await button(page, "Salir de pantalla completa").click();
   expect(
     await live.evaluate(
@@ -565,13 +597,16 @@ test("Graba solo los píxeles de la cámara y permite detener el vídeo con la p
   await button(page, "Grabar").click();
   await expect(button(page, "Detener")).toBeVisible();
   await button(page, "Calco en pantalla").click();
-  await expect(live).toHaveCount(0);
+  await expect(
+    page.getByRole("dialog", { name: "¿Detener y guardar?" }),
+  ).toBeVisible();
+  await button(page, "Seguir grabando").click();
+  await expect(button(page, "Detener")).toBeVisible();
+  await expect(live).toHaveCount(1);
   await expect(preview).toHaveCount(0);
 });
 
-test("El grabador simulado comparte la pista de cámara y se limpia al cerrar el estudio", async ({
-  page,
-}) => {
+async function simulatedRecorder(page: Page) {
   await syntheticCamera(page);
   await page.evaluate(() => {
     // Permite verificar también el ciclo de vida en WebKit sin codificador.
@@ -611,6 +646,12 @@ test("El grabador simulado comparte la pista de cámara y se limpia al cerrar el
     Object.defineProperty(window, "MediaRecorder", { value: Recorder });
     Object.defineProperty(navigator, "canShare", { value: () => false });
   });
+}
+
+test("El grabador simulado comparte la pista de cámara y se limpia al cerrar el estudio", async ({
+  page,
+}) => {
+  await simulatedRecorder(page);
   await fromStepFour(page);
   await button(page, "Dibujar con cámara").click();
   await button(page, "Hoja blanca").click();
@@ -621,6 +662,10 @@ test("El grabador simulado comparte la pista de cámara y se limpia al cerrar el
   await scene(page, "marks");
   await anchored(page);
   await button(page, "Bloquear pantalla").click();
+  await button(page, "Paso anterior").click();
+  await expect(dialog(page).locator(".trace-compact")).toContainText(
+    "Paso 8 / 9",
+  );
   await button(page, "Detener").click();
   const preview = page.getByRole("dialog", { name: "Tu grabación" });
   await expect(
@@ -630,13 +675,411 @@ test("El grabador simulado comparte la pista de cámara y se limpia al cerrar el
     preview.getByRole("button", { name: "Guardar o compartir" }),
   ).toHaveCount(0);
   await preview.getByRole("button", { name: "Cerrar grabación" }).click();
-  await button(page, "Desbloquear").click();
+  await expect(
+    preview.getByText("¿Descartar el vídeo sin guardarlo?"),
+  ).toBeVisible();
+  await preview.getByRole("button", { name: "Cancelar" }).click();
+  await preview.getByRole("button", { name: "Descartar", exact: true }).click();
+  await preview.getByRole("button", { name: "Sí, descartar" }).click();
+  await button(page, "Desbloquear").press("Enter");
   await button(page, "Grabar").click();
   await button(page, "Volver").click();
+  await expect(page.locator("body")).toHaveAttribute("data-stops", "1");
+  await button(page, "Detener y ver vídeo").click();
+  await expect(preview).toBeVisible();
+  await preview.getByRole("button", { name: "Descartar" }).click();
+  await preview.getByRole("button", { name: "Sí, descartar" }).click();
   await expect(page.locator("body")).toHaveAttribute("data-starts", "2");
   await expect(page.locator("body")).toHaveAttribute("data-stops", "2");
   await expect(
     page.getByRole("slider", { name: "Paso", exact: true }),
   ).toBeVisible();
   await expect(preview).toHaveCount(0);
+});
+
+test("El bloqueo mantiene los pasos, exige pulsar un segundo y conserva los ajustes al volver", async ({
+  page,
+  isMobile,
+}) => {
+  await page.getByRole("button", { name: "Modo calco" }).click();
+  await button(page, "Calcar Animales").click();
+  await expect(button(page, "Dibujo completo (paso 9)")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button(page, "Desde el paso 1").click();
+  await button(page, "Dibujar en pantalla").click();
+  await expect(
+    dialog(page).getByText("Traza las guías sin apretar."),
+  ).toBeVisible();
+  await dialog(page).getByText("Traza las guías sin apretar.").click();
+  await button(page, "Mostrar consejos").click();
+  await align(page);
+  const initial = await image(page).getAttribute("style");
+  await button(page, "Restablecer").click();
+  await expect(slider(page, "Escala")).toHaveValue("100");
+  await button(page, "Deshacer").click();
+  await expect(image(page)).toHaveAttribute("style", initial!);
+  await button(page, "Bloquear posición").click();
+  await expect(slider(page, "Escala")).toBeDisabled();
+  await move(page, 55, -12);
+  await button(page, "Bloquear pantalla").click();
+  await expect(button(page, "Paso anterior")).toBeDisabled();
+  await button(page, "Paso siguiente").click();
+  await expect(dialog(page).locator(".trace-compact")).toContainText(
+    "Paso 2 / 9",
+  );
+  await expect(image(page)).toHaveAttribute("style", initial!);
+  const unlock = button(page, "Desbloquear");
+  const x = (await unlock.boundingBox())!.x;
+  if (isMobile) await unlock.tap();
+  else await unlock.click();
+  await button(page, "Mover a la derecha").click();
+  expect((await unlock.boundingBox())!.x).toBeGreaterThan(x);
+  await unlock.hover();
+  await page.mouse.down();
+  await expect(unlock).toHaveAttribute("data-holding", "true");
+  await expect(unlock).toHaveCount(0);
+  await page.mouse.up();
+  await expect(button(page, "Ajustar posición")).toBeVisible();
+  await button(page, "Cambiar").click();
+  await page.goBack();
+  await expect(image(page)).toHaveAttribute("style", initial!);
+  await expect(button(page, "Ajustar posición")).toBeVisible();
+  await page.goBack();
+  await expect(dialog(page).getByText("Plantillas para calcar")).toBeVisible();
+  await button(page, "Calcar Animales").click();
+  await expect(button(page, "Continuar en el paso 2")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button(page, "Dibujar en pantalla").click();
+  await expect(image(page)).toHaveAttribute("style", initial!);
+  await expect(dialog(page).getByText("Paso 2 / 9")).toBeVisible();
+  await button(page, "Volver").click();
+  await page.goBack();
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test("El papel en pantalla conserva tamaño y centro al ampliar y solo se reajusta a petición", async ({
+  page,
+}) => {
+  await fromStepFour(page);
+  await button(page, "Dibujar en pantalla").click();
+  // Chromium no permite redimensionar su ventana nativa en pantalla completa.
+  // Probamos aquí la vista ampliada de iOS, y la API nativa en las otras pruebas.
+  await page.evaluate(() =>
+    Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+      value: undefined,
+    }),
+  );
+  const before = (await image(page).boundingBox())!;
+  await button(page, "Pantalla completa").click();
+  await expect(button(page, "Ajustar a la pantalla")).toBeVisible();
+  const full = (await image(page).boundingBox())!;
+  expect(full.width).toBe(before.width);
+  expect(full.height).toBe(before.height);
+  expect(Math.abs(full.y - before.y)).toBeLessThan(2);
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: height, height: width });
+  await expect(stage(page)).toHaveCSS("width", height + "px");
+  const rotated = (await image(page).boundingBox())!;
+  expect(rotated.width).toBe(before.width);
+  expect(rotated.height).toBe(before.height);
+  await button(page, "Ajustar a la pantalla").click();
+  await expect(plane(page)).toHaveCSS("width", height + "px");
+  await expect(plane(page)).toHaveCSS("height", width + "px");
+  await expect(button(page, "Ajustar a la pantalla")).toHaveCount(0);
+});
+
+test("La hoja simétrica se recupera, se corrige y se recalibra sin salir de pantalla completa", async ({
+  page,
+}) => {
+  await syntheticCamera(page);
+  await scene(page, "plain");
+  await fromStepFour(page);
+  await button(page, "Dibujar con cámara").click();
+  await button(page, "Hoja blanca").click();
+  await anchored(page);
+  await button(page, "Cambiar").click();
+  await button(page, "Calcar Anime").click();
+  await button(page, "Volver").click();
+  await button(page, "Volver").click();
+  await anchored(page);
+  await expect(button(page, "Hoja blanca")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button(page, "Pantalla completa").click();
+  await button(page, "Bloquear pantalla").click();
+  await scene(page, "blank");
+  await expect(
+    dialog(page).getByText("Enseña las cuatro esquinas"),
+  ).toBeVisible();
+  await expect(button(page, "Recalibrar")).toBeEnabled();
+  await scene(page, "plain", 9);
+  await anchored(page);
+  await button(page, "Girar 180°").click();
+  await expect
+    .poll(() =>
+      plane(page).evaluate(
+        (el) => new DOMMatrix(getComputedStyle(el).transform).m11,
+      ),
+    )
+    .toBeLessThan(0);
+  await scene(page, "blank");
+  await button(page, "Recalibrar").click();
+  await expect(dialog(page).getByText("Buscando hoja…")).toBeVisible();
+  await expect(button(page, "Salir de pantalla completa")).toHaveCount(0);
+  await button(page, "Desbloquear").press("Enter");
+  await expect(button(page, "Salir de pantalla completa")).toBeVisible();
+  await width(page);
+});
+
+test("Cambiar, deslizar hacia atrás o pasar a la pantalla protege el vídeo hasta guardarlo", async ({
+  page,
+}) => {
+  await simulatedRecorder(page);
+  await fromStepFour(page);
+  await button(page, "Dibujar con cámara").click();
+  await button(page, "Hoja blanca").click();
+  await anchored(page);
+  await button(page, "Grabar").click();
+  const ask = page.getByRole("dialog", { name: "¿Detener y guardar?" });
+  const preview = page.getByRole("dialog", { name: "Tu grabación" });
+  await button(page, "Cambiar").click();
+  await ask.getByText("Seguir grabando").click();
+  await page.goBack();
+  await expect(ask).toBeVisible();
+  await ask.getByText("Seguir grabando").click();
+  await expect(button(page, "Detener")).toBeVisible();
+  await expect(page.locator("body")).not.toHaveAttribute("data-stops", /./);
+  await button(page, "Calco en pantalla").click();
+  await ask.getByText("Detener y ver vídeo").click();
+  await expect(preview.getByRole("link")).toBeVisible();
+  await page.goBack();
+  await expect(
+    preview.getByText("¿Descartar el vídeo sin guardarlo?"),
+  ).toBeVisible();
+  await preview.getByText("Cancelar").click();
+  const download = page.waitForEvent("download");
+  await preview.getByRole("link").click();
+  await download;
+  await preview.getByRole("button", { name: "Cerrar grabación" }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(button(page, "Calco en pantalla")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator("video.live")).toHaveCount(0);
+});
+
+test("La grabación sobrevive al segundo plano y al fin de la pista, y la cámara se puede reintentar", async ({
+  page,
+}) => {
+  await simulatedRecorder(page);
+  await fromStepFour(page);
+  await button(page, "Dibujar con cámara").click();
+  const live = page.locator("video.live");
+  const preview = page.getByRole("dialog", { name: "Tu grabación" });
+  const playing = () =>
+    expect
+      .poll(() =>
+        live.evaluate(
+          (v: HTMLVideoElement) => !!v.srcObject && v.readyState >= 2,
+        ),
+      )
+      .toBe(true);
+  for (const reason of ["oculta", "fin"]) {
+    await playing();
+    await button(page, "Grabar").click();
+    await expect(button(page, "Detener")).toBeVisible();
+    if (reason === "oculta") {
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", {
+          value: true,
+          configurable: true,
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect
+        .poll(() =>
+          live.evaluate((v: HTMLVideoElement) => v.srcObject === null),
+        )
+        .toBe(true);
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, "hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    } else {
+      await live.evaluate((v: HTMLVideoElement) =>
+        (v.srcObject as MediaStream)
+          .getVideoTracks()[0]
+          .dispatchEvent(new Event("ended")),
+      );
+    }
+    await expect(preview.getByRole("link")).toHaveAttribute(
+      "download",
+      /\.mp4$/,
+    );
+    expect(
+      await preview
+        .locator("video")
+        .evaluate(async (v: HTMLVideoElement) => (await fetch(v.src)).text()),
+    ).toBe("prueba");
+    await preview.getByText("Descartar", { exact: true }).click();
+    await preview.getByText("Sí, descartar").click();
+  }
+  await expect(dialog(page).getByRole("alert")).toContainText(
+    "No hay una cámara disponible",
+  );
+  await button(page, "Reintentar").click();
+  await playing();
+  await expect(button(page, "Grabar")).toBeEnabled();
+  await expect(page.locator("body")).toHaveAttribute("data-stops", "2");
+});
+
+test("El zoom óptico se aplica a la pista sin duplicarlo en la vista", async ({
+  page,
+}) => {
+  await syntheticCamera(page);
+  await page.evaluate(() => (document.body.dataset.hardware = "sí"));
+  await fromStepFour(page);
+  await button(page, "Dibujar con cámara").click();
+  await button(page, "Zoom de cámara").click();
+  await expect(page.locator("body")).toHaveAttribute("data-zoom", "2");
+  await expect(page.locator("video.live")).toHaveCSS(
+    "transform",
+    "matrix(1, 0, 0, 1, 0, 0)",
+  );
+  await expect(dialog(page).getByText(/sin el zoom/)).toHaveCount(0);
+  await button(page, "Bloquear posición").click();
+  await expect(button(page, "Zoom de cámara")).toBeDisabled();
+  await button(page, "Ajustar posición").click();
+  await button(page, "Zoom de cámara").click();
+  await expect(page.locator("body")).toHaveAttribute("data-zoom", "1");
+});
+
+test("El vídeo se ve a través del blanco de la acuarela, conserva el color y admite mirar el papel", async ({
+  page,
+}) => {
+  await syntheticCamera(page);
+  await scene(page, "blank");
+  // Una hoja blanca con una pincelada roja en el centro. Comprobamos los
+  // píxeles finales del navegador, incluido el vídeo detrás de la plantilla.
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open("trazo-base", 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 300;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 300, 300);
+    ctx.fillStyle = "#ff2000";
+    ctx.fillRect(125, 125, 50, 50);
+    const src = canvas.toDataURL();
+    const tx = db.transaction("dibujos", "readwrite");
+    tx.objectStore("dibujos").put({
+      id: 42,
+      cat: "animal",
+      style: "Acuarela",
+      photo: src,
+      frames: Array(9).fill(src),
+      source: "IA",
+    });
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+  });
+  await page.getByRole("button", { name: "Galería", exact: true }).click();
+  await page.getByRole("button", { name: "Mis dibujos" }).click();
+  await page.getByRole("button", { name: /Abrir Animales/ }).click();
+  await page.getByRole("button", { name: "Calcar", exact: true }).click();
+  await button(page, "Dibujar con cámara").click();
+  await slider(page, "Opacidad").fill("100");
+  await expect
+    .poll(() =>
+      page
+        .locator("video.live")
+        .evaluate((v: HTMLVideoElement) => v.readyState),
+    )
+    .toBeGreaterThan(1);
+  const checkPixels = async (color: number[], paper: number[]) => {
+    const shot = await loadImage(await stage(page).screenshot());
+    const ctx = createCanvas(shot.width, shot.height).getContext("2d");
+    ctx.drawImage(shot, 0, 0);
+    function check(x: number, expected: number[]) {
+      const data = ctx.getImageData(
+        Math.round(x),
+        Math.round(shot.height / 2),
+        1,
+        1,
+      ).data;
+      expected.forEach((v, i) =>
+        expect(Math.abs(data[i] - v)).toBeLessThan(12),
+      );
+    }
+    check(shot.width / 2, color);
+    check(shot.width / 2 + Math.min(shot.width, shot.height) * 0.18, paper);
+  };
+  const blue = [48, 71, 140],
+    red = [255, 32, 0];
+  await expect(image(page)).toHaveAttribute("src", /^blob:/);
+  await image(page).evaluate((img: HTMLImageElement) => img.decode());
+  await checkPixels(red, blue);
+  const peek = button(page, "Mantén pulsado para ver tu papel");
+  await peek.hover();
+  await page.mouse.down();
+  await expect(image(page)).toHaveCSS("opacity", "0");
+  await checkPixels(blue, blue);
+  await page.mouse.up();
+  await expect(image(page)).toHaveCSS("opacity", "1");
+  await button(page, "Marcar área").click();
+  const box = (await stage(page).boundingBox())!;
+  for (const [x, y] of [
+    [0.2, 0.2],
+    [0.8, 0.2],
+    [0.8, 0.8],
+    [0.2, 0.8],
+  ])
+    await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+  await button(page, "Fijar área").click();
+  await expect(image(page)).toHaveAttribute("src", /^blob:/);
+  await image(page).evaluate((img: HTMLImageElement) => img.decode());
+  await checkPixels(red, blue);
+  await button(page, "Libre").click();
+  await button(page, "Zoom de cámara").click();
+  await expect(dialog(page).getByText(/sin el zoom de pantalla/)).toBeVisible();
+
+  await button(page, "Cambiar").click();
+  await button(page, "Calca una foto").click();
+  const photo = createCanvas(300, 300);
+  const ctx = photo.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, 300, 300);
+  ctx.fillStyle = "#ff2000";
+  ctx.fillRect(125, 125, 50, 50);
+  await dialog(page)
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({
+      name: "foto.png",
+      mimeType: "image/png",
+      buffer: photo.toBuffer("image/png"),
+    });
+  await button(page, "Dibujar con cámara").click();
+  await slider(page, "Opacidad").fill("100");
+  await expect
+    .poll(() =>
+      page
+        .locator("video.live")
+        .evaluate((v: HTMLVideoElement) => v.readyState),
+    )
+    .toBeGreaterThan(1);
+  await checkPixels(red, [255, 255, 255]);
 });
