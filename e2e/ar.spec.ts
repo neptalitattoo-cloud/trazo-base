@@ -146,7 +146,7 @@ test("Estudio distingue las nueve capas de una plantilla y una foto suelta", asy
   await width(page);
 });
 
-type Scene = "paper" | "marks" | "blank" | "covered";
+type Scene = "paper" | "marks" | "blank" | "covered" | "ink";
 async function syntheticCamera(page: Page) {
   await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -157,6 +157,11 @@ async function syntheticCamera(page: Page) {
       const scene = document.body.dataset.scene ?? "paper";
       const dx = Number(document.body.dataset.dx ?? 0);
       const h = canvas.height;
+      c.resetTransform();
+      if (document.body.dataset.rotated === "true") {
+        c.translate(canvas.width, h);
+        c.rotate(Math.PI);
+      }
       c.fillStyle = scene === "marks" ? "#efeee6" : "#30478c";
       c.fillRect(0, 0, 400, h);
       const w = h * 0.39;
@@ -166,6 +171,19 @@ async function syntheticCamera(page: Page) {
         [200 + w + dx, h * 0.82],
         [200 - w * 0.8 + dx, h * 0.9],
       ];
+      if (scene === "ink") {
+        c.fillStyle = "#151515";
+        c.fillRect(160, 168, 80, 24);
+        return;
+      }
+      if (scene !== "blank") {
+        // Detalles asimétricos de la mesa, fuera de la zona dibujable.
+        c.fillStyle = scene === "marks" ? "#96947c" : "#d6a245";
+        for (let i = 0; i < 8; i++) {
+          c.fillRect(42 + i * 27 + dx, 14 + (i % 3) * 3, 8 + i, 4);
+          c.fillRect(42 + i * 27 + dx, 14 + (i % 3) * 3, 4, 10);
+        }
+      }
       if (scene === "paper" || scene === "covered") {
         c.fillStyle = "#f8f6f1";
         c.beginPath();
@@ -279,18 +297,24 @@ test("Cámara en vivo proyecta, retiene y recupera la hoja sin perder los pasos"
   await navigateSteps(page);
   await page.screenshot({ path: info.outputPath("ajustes.png") });
   await scene(page, "covered");
-  await expect(
-    dialog(page).getByText("Sujetando última posición"),
-  ).toBeVisible();
-  expect(await matrix(page)).toBe(adjusted);
+  await expect(plane(page)).toHaveCount(1);
   await scene(page, "paper", 11);
   await anchored(page);
   await expect.poll(() => matrix(page)).not.toBe(adjusted);
   await expect(image(page)).toHaveAttribute("style", frozen!);
   await scene(page, "blank");
-  await expect(
-    dialog(page).getByText("Sujetando última posición"),
-  ).toBeVisible();
+  await expect(dialog(page).getByText("Buscando el anclaje…")).toBeVisible();
+  await expect(plane(page)).toHaveCount(0);
+  await page.evaluate(() => (document.body.dataset.rotated = "true"));
+  await scene(page, "paper");
+  await anchored(page);
+  await expect(image(page)).toHaveAttribute("style", frozen!);
+  expect(
+    await plane(page).evaluate(
+      (el) => new DOMMatrix(getComputedStyle(el).transform).m11,
+    ),
+  ).toBeLessThan(0);
+  await scene(page, "blank");
   await button(page, "Recalibrar").click();
   await expect(plane(page)).toHaveCount(0);
   await expect(dialog(page).getByText("Buscando hoja…")).toBeVisible();
@@ -326,9 +350,13 @@ test("Marcar área admite cruces automáticas, toques, arrastre y recalibración
   await scene(page, "marks", 0);
   await expect.poll(() => matrix(page)).not.toBe(manual);
   await scene(page, "blank");
-  await expect(
-    dialog(page).getByText("Sujetando última posición"),
-  ).toBeVisible();
+  await expect(dialog(page).getByText("Buscando el anclaje…")).toBeVisible();
+  await expect(plane(page)).toHaveCount(0);
+  await scene(page, "marks", 21);
+  await anchored(page);
+  await expect.poll(() => matrix(page)).not.toBe(manual);
+  await scene(page, "blank");
+  await expect(dialog(page).getByText("Buscando el anclaje…")).toBeVisible();
   await button(page, "Recalibrar").click();
   await expect(dialog(page).locator(".surface-corner")).toHaveCount(0);
   const box = (await stage(page).boundingBox())!;
@@ -360,4 +388,255 @@ test("Marcar área admite cruces automáticas, toques, arrastre y recalibración
   await button(page, "Recalibrar").click();
   await expect(dialog(page).getByText("Toca 4 esquinas (0/4)")).toBeVisible();
   await width(page);
+});
+
+test("Graba solo los píxeles de la cámara y permite detener el vídeo con la pantalla bloqueada", async ({
+  page,
+}, info) => {
+  await syntheticCamera(page);
+  await scene(page, "blank");
+  await fromStepFour(page);
+  await button(page, "Dibujar con cámara").click();
+  const live = page.locator("video.live");
+  await expect
+    .poll(() => live.evaluate((v: HTMLVideoElement) => v.readyState))
+    .toBeGreaterThan(1);
+  const supported = await page.evaluate(() => {
+    Object.defineProperties(navigator, {
+      canShare: { value: ({ files }: ShareData) => files?.[0] instanceof File },
+      share: {
+        value: async ({ files }: ShareData) => {
+          const file = files![0];
+          document.body.dataset.shared = [file.name, file.type, file.size].join(
+            "|",
+          );
+        },
+      },
+    });
+    return (
+      typeof MediaRecorder !== "undefined" &&
+      [
+        "video/mp4;codecs=avc1.42E01E",
+        "video/mp4",
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm",
+      ].some((type) => MediaRecorder.isTypeSupported(type))
+    );
+  });
+  await slider(page, "Opacidad").fill("100");
+  await button(page, "Grabar").click();
+  if (!supported) {
+    expect(info.project.use.browserName).toBe("webkit");
+    await expect(dialog(page).getByRole("alert")).toContainText(
+      "Este navegador no permite grabar",
+    );
+    await button(page, "Cerrar aviso").click();
+    await expect(image(page)).toBeVisible();
+    return;
+  }
+  await expect(button(page, "Detener")).toBeVisible();
+  await expect(dialog(page).locator("time")).toHaveText(/00:0[1-9]/);
+  await button(page, "Paso siguiente").click();
+  await expect(dialog(page).getByText("Paso 5 / 9")).toBeVisible();
+  await expect(image(page)).toBeVisible();
+  await slider(page, "Opacidad").fill("73");
+  for (const name of ["Hoja blanca", "Marcar área", "Libre"]) {
+    await button(page, name).click();
+    await expect(button(page, "Detener")).toBeVisible();
+  }
+  await scene(page, "ink");
+  await button(page, "Pantalla completa").click();
+  await expect(button(page, "Ir al paso 9")).toHaveCount(0);
+  await button(page, "Paso siguiente").click();
+  await button(page, "Bloquear pantalla").click();
+  await expect(button(page, "Desbloquear")).toBeVisible();
+  await expect(button(page, "Detener")).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("grabando.png") });
+  await button(page, "Detener").click();
+  const preview = page.getByRole("dialog", { name: "Tu grabación" });
+  await expect(preview).toBeVisible();
+  await page.screenshot({ path: info.outputPath("grabacion.png") });
+  const player = preview.locator("video");
+  await expect(player).toHaveAttribute("playsinline", "");
+  await expect(player).toHaveAttribute("controls", "");
+  // Decodifica el archivo real. Todo el campo debe ser azul salvo el trazo
+  // negro al final. Incluye la zona del botón, la plantilla y las guías.
+  const pixels = await player.evaluate(async (video: HTMLVideoElement) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 360;
+    const c = canvas.getContext("2d", { willReadFrequently: true })!;
+    let frames = 0,
+      bad = 0,
+      blank = false,
+      ink = false;
+    const read = () => {
+      c.drawImage(video, 0, 0);
+      const data = c.getImageData(0, 0, 400, 360).data;
+      const drawn = data[(180 * 400 + 200) * 4 + 2] < 60;
+      ink ||= drawn;
+      blank ||= !drawn;
+      frames++;
+      for (let y = 2; y < 360; y += 4)
+        for (let x = 2; x < 400; x += 4) {
+          const i = (y * 400 + x) * 4;
+          const line = drawn && x >= 160 && x < 240 && y >= 168 && y < 192;
+          const r = line ? 21 : 48,
+            g = line ? 21 : 71,
+            b = line ? 21 : 140;
+          if (
+            Math.max(
+              Math.abs(data[i] - r),
+              Math.abs(data[i + 1] - g),
+              Math.abs(data[i + 2] - b),
+            ) > 18
+          )
+            bad++;
+        }
+    };
+    video.muted = true;
+    await video.play();
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setInterval(read, 80);
+      video.onended = () => {
+        clearInterval(timer);
+        read();
+        resolve();
+      };
+      video.onerror = () =>
+        reject(new Error("No se pudo reproducir la grabación"));
+    });
+    return {
+      frames,
+      bad,
+      blank,
+      ink,
+      w: video.videoWidth,
+      h: video.videoHeight,
+    };
+  });
+  expect(pixels.frames).toBeGreaterThan(4);
+  expect(pixels).toMatchObject({
+    bad: 0,
+    blank: true,
+    ink: true,
+    w: 400,
+    h: 360,
+  });
+  const url = await player.getAttribute("src");
+  const download = preview.getByRole("link", { name: "Descargar vídeo" });
+  const name = await download.getAttribute("download");
+  const blob = await player.evaluate(async (v: HTMLVideoElement) => {
+    const b = await (await fetch(v.src)).blob();
+    return { size: b.size, type: b.type };
+  });
+  expect(blob.size).toBeGreaterThan(500);
+  expect(blob.type).toMatch(/^video\/(mp4|webm)$/);
+  expect(name).toMatch(new RegExp("\\." + blob.type.slice(6) + "$"));
+  await preview.getByRole("button", { name: "Guardar o compartir" }).click();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-shared",
+    [name, blob.type, blob.size].join("|"),
+  );
+  const file = page.waitForEvent("download");
+  await download.click();
+  expect((await file).suggestedFilename()).toBe(name);
+  await preview.getByRole("button", { name: "Descartar" }).click();
+  await expect(preview).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      async (src) =>
+        fetch(src!).then(
+          () => false,
+          () => true,
+        ),
+      url,
+    ),
+  ).toBe(true);
+  await button(page, "Desbloquear").click();
+  await button(page, "Salir de pantalla completa").click();
+  expect(
+    await live.evaluate(
+      (v: HTMLVideoElement) =>
+        (v.srcObject as MediaStream).getVideoTracks()[0].readyState,
+    ),
+  ).toBe("live");
+  await button(page, "Grabar").click();
+  await expect(button(page, "Detener")).toBeVisible();
+  await button(page, "Calco en pantalla").click();
+  await expect(live).toHaveCount(0);
+  await expect(preview).toHaveCount(0);
+});
+
+test("El grabador simulado comparte la pista de cámara y se limpia al cerrar el estudio", async ({
+  page,
+}) => {
+  await syntheticCamera(page);
+  await page.evaluate(() => {
+    // Permite verificar también el ciclo de vida en WebKit sin codificador.
+    // La prueba anterior decodifica el archivo del MediaRecorder real.
+    const data = document.body.dataset;
+    class Recorder {
+      static isTypeSupported(type: string) {
+        return type === "video/mp4";
+      }
+      state = "inactive";
+      ondataavailable?: (event: { data: Blob }) => void;
+      onstop?: () => void;
+      constructor(stream: MediaStream) {
+        const video = document.querySelector<HTMLVideoElement>("video.live")!;
+        const camera = video.srcObject as MediaStream;
+        if (
+          stream.getTracks().length !== 1 ||
+          stream.getVideoTracks()[0] !== camera.getVideoTracks()[0]
+        )
+          throw Error("Pista incorrecta");
+      }
+      start() {
+        this.state = "recording";
+        data.starts = String(Number(data.starts ?? 0) + 1);
+      }
+      stop() {
+        this.state = "inactive";
+        data.stops = String(Number(data.stops ?? 0) + 1);
+        setTimeout(() => {
+          this.ondataavailable?.({
+            data: new Blob(["prueba"], { type: "video/mp4" }),
+          });
+          this.onstop?.();
+        }, 30);
+      }
+    }
+    Object.defineProperty(window, "MediaRecorder", { value: Recorder });
+    Object.defineProperty(navigator, "canShare", { value: () => false });
+  });
+  await fromStepFour(page);
+  await button(page, "Dibujar con cámara").click();
+  await button(page, "Hoja blanca").click();
+  await anchored(page);
+  await button(page, "Grabar").click();
+  await button(page, "Ir al paso 9").click();
+  await button(page, "Marcar área").click();
+  await scene(page, "marks");
+  await anchored(page);
+  await button(page, "Bloquear pantalla").click();
+  await button(page, "Detener").click();
+  const preview = page.getByRole("dialog", { name: "Tu grabación" });
+  await expect(
+    preview.getByRole("link", { name: "Descargar vídeo" }),
+  ).toHaveAttribute("download", /\.mp4$/);
+  await expect(
+    preview.getByRole("button", { name: "Guardar o compartir" }),
+  ).toHaveCount(0);
+  await preview.getByRole("button", { name: "Cerrar grabación" }).click();
+  await button(page, "Desbloquear").click();
+  await button(page, "Grabar").click();
+  await button(page, "Volver").click();
+  await expect(page.locator("body")).toHaveAttribute("data-starts", "2");
+  await expect(page.locator("body")).toHaveAttribute("data-stops", "2");
+  await expect(
+    page.getByRole("slider", { name: "Paso", exact: true }),
+  ).toBeVisible();
+  await expect(preview).toHaveCount(0);
 });

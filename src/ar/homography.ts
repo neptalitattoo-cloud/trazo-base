@@ -44,13 +44,14 @@ function multiply(a: Homography, b: Homography): Homography {
 }
 
 // Normalización de Hartley: centro en el origen y distancia media √2.
-function normalize(points: Quad) {
+function normalize(points: Point[]) {
+  const n = points.length;
   const center = {
-    x: points.reduce((s, p) => s + p.x / 4, 0),
-    y: points.reduce((s, p) => s + p.y / 4, 0),
+    x: points.reduce((s, p) => s + p.x / n, 0),
+    y: points.reduce((s, p) => s + p.y / n, 0),
   };
   const s =
-    (4 * Math.SQRT2) / points.reduce((n, p) => n + distance(p, center), 0);
+    (n * Math.SQRT2) / points.reduce((n, p) => n + distance(p, center), 0);
   const forward: Homography = [
     s,
     0,
@@ -65,6 +66,7 @@ function normalize(points: Quad) {
   const inverse: Homography = [1 / s, 0, center.x, 0, 1 / s, center.y, 0, 0, 1];
   const scaled = points.map((p) => project(forward, p));
   if (
+    n === 4 &&
     !scaled.every(
       (p, i) =>
         Math.abs(cross(p, scaled[(i + 1) % 4], scaled[(i + 2) % 4])) > 1e-8,
@@ -76,15 +78,30 @@ function normalize(points: Quad) {
 
 /** H en orden de filas. Las coordenadas de entrada y salida se expresan en píxeles. */
 export function computeHomography(srcQuad: Quad, dstQuad: Quad): Homography {
+  return fitHomography(srcQuad, dstQuad);
+}
+
+export function fitHomography(srcQuad: Point[], dstQuad: Point[]): Homography {
+  if (srcQuad.length < 4 || srcQuad.length !== dstQuad.length)
+    throw new RangeError("Faltan correspondencias");
   const src = normalize(srcQuad),
     dst = normalize(dstQuad);
-  const rows = src.points.flatMap(({ x, y }, i) => {
+  let rows = src.points.flatMap(({ x, y }, i) => {
     const { x: u, y: v } = dst.points[i];
     return [
       [x, y, 1, 0, 0, 0, -u * x, -u * y, u],
       [0, 0, 0, x, y, 1, -v * x, -v * y, v],
     ];
   });
+  // Con más de cuatro pares, reajusta por mínimos cuadrados sobre todos
+  // los puntos que superaron el umbral de reproyección de RANSAC.
+  if (rows.length > 8) {
+    const normal = Array.from({ length: 8 }, () => Array<number>(9).fill(0));
+    for (const row of rows)
+      for (let i = 0; i < 8; i++)
+        for (let j = 0; j < 9; j++) normal[i][j] += row[i] * row[j];
+    rows = normal;
+  }
   // Gauss-Jordan con pivote parcial, fijando h33 = 1 en el sistema normalizado.
   for (let k = 0; k < 8; k++) {
     let pivot = k;

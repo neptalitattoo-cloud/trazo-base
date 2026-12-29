@@ -1,3 +1,4 @@
+import { CameraRecorder } from "./CameraRecorder";
 import {
   Calibration,
   Corners,
@@ -500,6 +501,7 @@ function Workspace({
               />
             )}
             {marking && <Corners surface={surface} />}
+            {camera && <CameraRecorder video={video} />}
             {grid && !camera && (
               <div className="trace-grid" aria-hidden="true" />
             )}

@@ -783,3 +783,99 @@
     align-items: stretch;
   }
 }
+
+.camera-recorder {
+  position: absolute;
+  top: 8px;
+  left: max(10px, env(safe-area-inset-left));
+  max-width: calc(100% - 24px);
+  cursor: default;
+}
+.expanded .camera-recorder {
+  top: calc(10px + env(safe-area-inset-top));
+}
+@media (max-width: 580px) {
+  .expanded .camera-recorder {
+    top: calc(94px + env(safe-area-inset-top));
+  }
+}
+.record-toggle,
+.record-toggle:hover,
+.camera-recorder > [role="alert"] {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  padding-inline: 14px;
+  border-radius: 24px;
+  color: white;
+  background: #171922e8;
+  box-shadow: 0 2px 10px #16182929;
+}
+.record-toggle::before {
+  content: "";
+  background: #ff5353;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #191a23;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px white;
+}
+.record-toggle[data-phase="recording"]::before {
+  background: white;
+  border-radius: 3px;
+  box-shadow: none;
+  border: 0;
+}
+.record-toggle time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.record-toggle time::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff5353;
+}
+.camera-recorder > [role="alert"] {
+  max-width: 320px;
+  border-radius: 14px;
+  margin-top: 6px;
+  padding: 6px 6px 6px 14px;
+}
+.record-preview {
+  background: #fffefa;
+  touch-action: auto;
+  overscroll-behavior: contain;
+}
+.record-preview .row {
+  justify-content: space-between;
+}
+.record-preview video {
+  display: block;
+  width: 100%;
+  max-height: 46dvh;
+  background: #171922;
+  border-radius: 14px;
+}
+.record-preview p {
+  margin: 14px 0;
+  font-size: 14px;
+  text-align: center;
+}
+.record-preview a,
+.record-preview > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  gap: 8px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.record-preview a:not(.primary) {
+  color: #354ed0;
+}

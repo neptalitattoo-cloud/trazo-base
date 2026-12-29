@@ -1,3 +1,4 @@
+import { original, scene } from "./surfaceScene";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -185,7 +186,7 @@ describe("Detección y estabilidad de la hoja", () => {
         round.data[i] = 254;
     expect(detectWhitePaper(round)).toBeNull();
   });
-  it("confirma, suaviza, mantiene la última pose durante la oclusión y vuelve a anclar", () => {
+  it("confirma, suaviza y sigue la hoja durante una oclusión parcial", () => {
     const tracker = new WebSurfaceTracker("paper");
     const start = paper(skew);
     expect(tracker.update(start).status).toBe("searching");
@@ -197,9 +198,12 @@ describe("Detección y estabilidad de la hoja", () => {
     expect(dx).toBeLessThan(6);
     const blocked = paper(skew);
     for (let y = 0; y < 90; y++) blocked.data.fill(42, y * 320, y * 320 + 94);
-    const hold = tracker.update(blocked);
+    const partial = tracker.update(blocked);
+    expect(partial.status).toBe("anchored");
+    close(partial.quad, skew, 4);
+    const hold = tracker.update(blank(42));
     expect(hold.status).toBe("holding");
-    expect(hold.quad).toBe(moved.quad);
+    expect(hold.quad).toBe(partial.quad);
     expect(tracker.update(start).status).toBe("anchored");
     for (let i = 0; i < 10; i++) tracker.update(start);
     const still = tracker.update(start);
@@ -255,12 +259,12 @@ describe("Marcas y seguimiento por correlación normalizada", () => {
     const stray = marks([{ x: 64, y: 43 }, ...skew.slice(1)]);
     expect(trackPatches(stray, patches, skew)).toBeNull();
   });
-  it("rechaza una marca oculta, recupera los parches y avisa si faltan detalles", () => {
+  it("tolera una marca oculta, recupera los parches y avisa si faltan detalles", () => {
     const tracker = new WebSurfaceTracker("marks");
     const pose = tracker.anchor(marks(skew), skew);
     expect(pose.status).toBe("anchored");
     expect(tracker.update(marks(skew.slice(0, 3)))).toEqual({
-      status: "holding",
+      status: "anchored",
       quad: skew,
     });
     expect(tracker.update(marks(shift(skew, 9, -3))).status).toBe("anchored");
@@ -322,4 +326,104 @@ describe("Calco por pasos", () => {
     ).toBe("");
     expect(selectTraceStep(source, 2)).toBe(source);
   });
+});
+
+describe("Referencia y relocalización", () => {
+  it.each(["paper", "marks"] as const)(
+    "recupera la orientación original con ruido, sombra, perspectiva y trazos en %s",
+    (mode) => {
+      const render = scene(mode),
+        tracker = new WebSurfaceTracker(mode);
+      const anchor = render(original);
+      tracker.update(anchor);
+      const first = tracker.update(anchor);
+      expect(first.status).toBe("anchored");
+      close(first.quad, original, 2);
+      // El búfer de entrada se puede reutilizar en el fotograma siguiente.
+      anchor.data.fill(0);
+      for (let i = 1; i <= 5; i++) {
+        const q = shift(original, 3 * i, -i);
+        const result = tracker.update(render(q, i * 3, i < 3 ? 1 : 2));
+        expect(result.status).toBe("anchored");
+        close(result.quad, q, 5);
+      }
+      const jump = shift(original, 81, -22);
+      for (let i = 0; i < 3; i++) tracker.update(render(jump, 16));
+      close(tracker.update(render(jump, 18)).quad, jump, 3);
+      const absent = scene(mode, 541)(original, 12);
+      for (let i = 0; i < 9; i++) {
+        const lost = tracker.update(i < 4 ? blank(93) : absent);
+        if (i < 3) expect(lost.status).toBe("holding");
+        else expect(lost).toEqual({ status: "searching", quad: null });
+      }
+      // Más de 120 grados: la primera esquina aparece abajo a la derecha.
+      const rotated: Quad = [
+        { x: 243, y: 127 },
+        { x: 137, y: 203 },
+        { x: 71, y: 112 },
+        { x: 171, y: 39 },
+      ];
+      const tilted: Quad = [
+        { x: 35, y: 52 },
+        { x: 266, y: 20 },
+        { x: 272, y: 193 },
+        { x: 84, y: 222 },
+      ];
+      const small: Quad = [
+        { x: 205, y: 151 },
+        { x: 115, y: 163 },
+        { x: 109, y: 80 },
+        { x: 190, y: 71 },
+      ];
+      for (const q of [rotated, tilted, small, original]) {
+        for (let i = 0; i < 5; i++) tracker.update(blank(128));
+        const target = render(q, 22, q === rotated ? 2 : 0);
+        expect(tracker.update(target).quad).toBeNull();
+        const result = tracker.update(target);
+        expect(result.status).toBe("anchored");
+        close(result.quad, q, 3);
+      }
+    },
+  );
+});
+
+describe("Ambigüedad y pérdida del anclaje", () => {
+  const q = shift(rectangle(140, 106), 90, 67);
+  function crosses(withDot: boolean) {
+    const f = blank(235);
+    for (const p of q)
+      for (let y = -6; y <= 6; y++)
+        for (let x = -6; x <= 6; x++) {
+          if (Math.min(Math.abs(x), Math.abs(y)) < 2)
+            f.data[(p.y + y) * 320 + p.x + x] = 15;
+        }
+    if (withDot)
+      for (let y = 0; y < 6; y++)
+        f.data.fill(
+          15,
+          (q[0].y + y) * 320 + q[0].x - 23,
+          (q[0].y + y) * 320 + q[0].x - 17,
+        );
+    return f;
+  }
+  it.each([true, false])(
+    "no adivina la orientación de cuatro cruces al perderlas (punto adicional %s)",
+    (dot) => {
+      const tracker = new WebSurfaceTracker("marks");
+      const start = crosses(dot);
+      tracker.anchor(start, q);
+      for (let i = 0; i < 6; i++) tracker.update(blank(80));
+      const turn = { ...start, data: start.data.slice().reverse() };
+      for (let i = 0; i < 3; i++) tracker.update(turn);
+      const result = tracker.update(turn);
+      if (dot) {
+        expect(result.status).toBe("anchored");
+        close(
+          result.quad,
+          q.map((p) => ({ x: 320 - p.x, y: 240 - p.y })) as Quad,
+          2,
+        );
+      } else expect(result).toEqual({ status: "searching", quad: null });
+    },
+  );
 });

@@ -122,7 +122,7 @@ export function SurfaceStatus({ surface: s }: { surface: Surface }) {
       : {
           anchored: "Anclado",
           holding: "Sujetando última posición",
-          searching: "Buscando hoja…",
+          searching: s.recovering ? "Buscando el anclaje…" : "Buscando hoja…",
           untextured: "Sin contraste · Área fija",
         }[s.status];
   return (
@@ -189,20 +189,24 @@ export function Calibration({ surface: s }: { surface: Surface }) {
         <strong>
           {s.failure
             ? "No se puede leer el vídeo"
-            : s.marking
-              ? "Delimita el dibujo"
-              : "Encuadra la hoja completa"}
+            : s.recovering
+              ? "Vuelve a encuadrar la superficie"
+              : s.marking
+                ? "Delimita el dibujo"
+                : "Encuadra la hoja completa"}
         </strong>
         <p>
           {s.failure
             ? "Cambia a Libre para ajustar el dibujo a mano."
-            : !s.marking
-              ? "Usa un fondo que contraste y deja las cuatro esquinas a la vista. Si la hoja ocupa toda la cámara, elige Marcar área."
-              : s.points.length === 4
-                ? s.valid
-                  ? "Arrastra las esquinas hasta una marca o un detalle que la cámara pueda seguir."
-                  : "Separa las esquinas para formar un cuadrilátero."
-                : "Dibuja 4 cruces (+) o puntos en las esquinas de la hoja, o toca las 4 esquinas en la cámara."}
+            : s.recovering
+              ? "Muestra otra vez las esquinas y los detalles que rodean el dibujo. Si todas las esquinas son iguales, añade una marca junto a una y pulsa Recalibrar."
+              : !s.marking
+                ? "Deja visibles las cuatro esquinas. Usa un fondo que contraste y coloca una marca junto a una esquina para reconocer los giros."
+                : s.points.length === 4
+                  ? s.valid
+                    ? "Arrastra cada esquina hasta una marca visible. Sin marcas ni textura, la cámara no puede seguir el área."
+                    : "Separa las esquinas para formar un cuadrilátero."
+                  : "Dibuja 4 cruces o toca 4 detalles visibles. Añade un punto junto a una cruz para distinguir los giros. Sin marcas ni textura, la cámara no puede seguir la hoja."}
         </p>
       </div>
       {s.marking && s.points.length === 4 && (

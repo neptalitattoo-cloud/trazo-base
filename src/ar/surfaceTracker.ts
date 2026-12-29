@@ -5,12 +5,8 @@ import {
   type GrayFrame,
 } from "./detection";
 import { distance, type Quad } from "./homography";
-import {
-  capturePatches,
-  consistentMotion,
-  hasTexture,
-  trackPatches,
-} from "./patches";
+import { blur } from "./features";
+import { captureReference, movement, relocalize } from "./reference";
 
 export type SurfaceMode = "paper" | "marks";
 export type SurfacePose = {
@@ -24,20 +20,6 @@ export interface SurfaceTracker<Sample = GrayFrame> {
   update(sample: Sample): SurfacePose;
   anchor(sample: Sample, quad: Quad): SurfacePose;
   reset(): void;
-}
-
-const movement = (a: Quad, b: Quad) =>
-  Math.max(...a.map((p, i) => distance(p, b[i])));
-
-// Mantiene la identidad de las esquinas al girar más allá de la diagonal.
-function align(q: Quad, previous: Quad) {
-  let best = q;
-  for (let i = 1; i < 4; i++) {
-    const candidate = q.map((_, j) => q[(i + j) % 4]) as Quad;
-    if (movement(candidate, previous) < movement(best, previous))
-      best = candidate;
-  }
-  return best;
 }
 
 function smooth(last: Quad, current: Quad) {
@@ -54,99 +36,61 @@ function smooth(last: Quad, current: Quad) {
 export class WebSurfaceTracker implements SurfaceTracker {
   private pose: Quad | null = null;
   private raw: Quad | null = null;
-  private prediction: Quad | null = null;
   private pending: Quad | null = null;
-  private patches: ReturnType<typeof capturePatches> = [];
+  private reference: ReturnType<typeof captureReference> | null = null;
   private lost = 0;
-  private textured = true;
 
   constructor(private mode: SurfaceMode) {}
 
   reset() {
-    this.pose = this.raw = this.prediction = this.pending = null;
-    this.patches = [];
+    this.pose = this.raw = this.pending = null;
+    this.reference = null;
     this.lost = 0;
-    this.textured = true;
   }
 
   anchor(frame: GrayFrame, q: Quad): SurfacePose {
     this.reset();
     if (!validQuad(q, 100)) return { status: "searching", quad: null };
-    if (this.mode === "marks") {
-      this.patches = capturePatches(frame, q);
-      this.textured = this.patches.every(hasTexture);
-    }
-    this.raw = this.pose = q;
-    if (!this.textured) return { status: "untextured", quad: q };
-    return { status: "anchored", quad: q };
+    this.reference = captureReference(blur(frame), q, this.mode === "paper");
+    this.pose = this.raw = q.map(({ x, y }) => ({ x, y })) as Quad;
+    return {
+      status: this.reference.textured ? "anchored" : "untextured",
+      quad: this.pose,
+    };
   }
 
   private hold(): SurfacePose {
-    this.lost++;
-    this.prediction = null;
-    return { status: this.pose ? "holding" : "searching", quad: this.pose };
+    if (this.pose && ++this.lost <= 3)
+      return { status: "holding", quad: this.pose };
+    this.raw = this.pose = null;
+    return { status: "searching", quad: null };
   }
 
   update(frame: GrayFrame): SurfacePose {
-    let candidate: Quad | null = null;
-    if (this.mode === "marks" && this.raw) {
-      if (!this.textured) return { status: "untextured", quad: this.pose };
-      const broad = this.lost > 1 && this.lost % 4 === 0;
-      candidate = trackPatches(
-        frame,
-        this.patches,
-        this.raw,
-        this.prediction ?? this.raw,
-        broad ? 34 : 14,
-      );
-      if (!candidate && !broad && !this.pending) return this.hold();
-    }
-    if (!candidate) {
-      const detected =
-        this.mode === "paper" ? detectWhitePaper(frame) : detectMarks(frame);
-      if (!detected) {
-        this.pending = null;
+    if (this.reference && !this.reference.textured)
+      return { status: "untextured", quad: this.pose };
+    const image = blur(frame);
+    const detected =
+      this.mode === "paper" ? detectWhitePaper(image) : detectMarks(image);
+    const q = this.reference
+      ? relocalize(this.reference, image, detected, this.raw)
+      : detected;
+    const jump = Math.max(frame.width, frame.height) * 0.09;
+    const pending = this.pending;
+    this.pending = null;
+    if (!q) return this.hold();
+    if (!this.raw || movement(this.raw, q) > jump) {
+      if (!pending || movement(pending, q) > Math.max(4, jump * 0.4)) {
+        this.pending = q;
         return this.hold();
       }
-      candidate = this.raw ? align(detected, this.raw) : detected;
-      if (this.mode === "marks" && this.raw) {
-        // Tras una oclusión larga, usa las marcas globales como predicción.
-        // Verifica de nuevo los parches para no saltar a trazos recién hechos.
-        candidate = trackPatches(frame, this.patches, this.raw, candidate, 6);
-        if (!candidate) {
-          this.pending = null;
-          return this.hold();
-        }
-      }
-      // Confirma la adquisición y cualquier salto grande en dos imágenes.
-      const limit = Math.max(frame.width, frame.height) * 0.09;
-      if (
-        !this.raw ||
-        this.mode === "marks" ||
-        movement(this.raw, candidate) > limit ||
-        !consistentMotion(this.raw, candidate)
-      ) {
-        const previous = this.pending;
-        this.pending = candidate;
-        if (
-          !previous ||
-          movement(candidate, previous) > Math.max(3, limit * 0.25)
-        )
-          return this.hold();
-        return this.anchor(frame, candidate);
-      }
+      // La adquisición inicial es la única que captura una referencia.
+      if (!this.reference) return this.anchor(frame, q);
+      this.pose = null;
     }
-    this.pending = null;
     this.lost = 0;
-    const previous = this.raw;
-    this.prediction = previous
-      ? (candidate.map((p, i) => ({
-          x: p.x + 0.65 * (p.x - previous[i].x),
-          y: p.y + 0.65 * (p.y - previous[i].y),
-        })) as Quad)
-      : null;
-    this.raw = candidate;
-    this.pose = this.pose ? smooth(this.pose, candidate) : candidate;
+    this.raw = q;
+    this.pose = this.pose ? smooth(this.pose, q) : q;
     return { status: "anchored", quad: this.pose };
   }
 }

@@ -225,7 +225,7 @@ export function detectWhitePaper(frame: GrayFrame) {
     )
       return;
     const q = fitPaper(hull(r.pixels, width), width, height);
-    if (q && r.pixels.length > area(q) * 0.6) {
+    if (q && r.pixels.length > area(q) * 0.4) {
       best = q;
       size = r.pixels.length;
     }
@@ -235,39 +235,102 @@ export function detectWhitePaper(frame: GrayFrame) {
 
 type Mark = Point & { size: number; contrast: number };
 
+// Contraste local en lugar de un umbral de toda la escena. El papel y la
+// mesa pueden ocupar casi todo el histograma y ocultar las cruces pequeñas.
+function localContrast({ width: w, height: h, data }: GrayFrame) {
+  const sums = new Int32Array((w + 1) * (h + 1)),
+    stride = w + 1;
+  for (let y = 0; y < h; y++) {
+    let sum = 0;
+    for (let x = 0; x < w; x++) {
+      sum += data[y * w + x];
+      sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + sum;
+    }
+  }
+  const pixels = new Uint8Array(data.length);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const a = Math.max(0, x - 10),
+        b = Math.min(w, x + 11),
+        c = Math.max(0, y - 10),
+        d = Math.min(h, y + 11);
+      const mean =
+        (sums[d * stride + b] -
+          sums[c * stride + b] -
+          sums[d * stride + a] +
+          sums[c * stride + a]) /
+        ((b - a) * (d - c));
+      const diff = data[y * w + x] - mean;
+      pixels[y * w + x] = diff > 40 ? 2 : diff < -40 ? 0 : 1;
+    }
+  return { width: w, height: h, data: pixels };
+}
+
 export function detectMarks(frame: GrayFrame): Quad | null {
   const { width: w, height: h, data } = frame;
-  const cut = threshold(data);
-  if (cut === null) return null;
+  const mask = localContrast(frame);
   let best: Quad | null = null,
-    score = 0;
+    score = 0,
+    alternative = 0;
   // Cruces o puntos oscuros sobre papel, o claros sobre una superficie oscura.
   for (const light of [false, true]) {
     const marks: Mark[] = [];
-    regions(frame, cut, light, 5, ({ pixels, left, right, top, bottom }) => {
-      const dx = right - left + 1,
-        dy = bottom - top + 1,
-        size = Math.max(dx, dy);
-      if (
-        size > Math.min(w, h) * 0.12 ||
-        Math.min(dx, dy) < size * 0.46 ||
-        pixels.length < dx * dy * 0.14 ||
-        left < 2 ||
-        top < 2 ||
-        right > w - 3 ||
-        bottom > h - 3
-      )
-        return;
-      const x = (left + right + 1) / 2,
-        y = (top + bottom + 1) / 2;
-      const mean = pixels.reduce((sum, i) => sum + data[i], 0) / pixels.length;
-      let surround = 0;
-      for (const yy of [top - 2, bottom + 2])
-        for (const xx of [left - 2, right + 2])
-          surround += data[yy * w + xx] / 4;
-      const contrast = light ? mean - surround : surround - mean;
-      if (contrast > 50) marks.push({ x, y, size, contrast });
-    });
+    regions(
+      mask,
+      light ? 2 : 1,
+      light,
+      8,
+      ({ pixels, left, right, top, bottom }) => {
+        const dx = right - left + 1,
+          dy = bottom - top + 1,
+          size = Math.max(dx, dy);
+        if (
+          size < 4 ||
+          size > Math.min(w, h) * 0.12 ||
+          Math.min(dx, dy) < size * 0.62 ||
+          pixels.length < dx * dy * 0.14 ||
+          left < 3 ||
+          top < 3 ||
+          right > w - 4 ||
+          bottom > h - 4
+        )
+          return;
+        const x = (left + right + 1) / 2,
+          y = (top + bottom + 1) / 2;
+        if (mask.data[Math.floor(y) * w + Math.floor(x)] !== (light ? 2 : 0))
+          return;
+        // Una cruz o un punto conservan su silueta al girar media vuelta.
+        // Evita adquirir cuatro trozos de letras, vetas o trazos arbitrarios.
+        let overlap = 0;
+        const opposite = (top + bottom) * w + left + right;
+        for (const i of pixels)
+          if (mask.data[opposite - i] === mask.data[i]) overlap++;
+        if (overlap < pixels.length * 0.72) return;
+        const mean =
+          pixels.reduce((sum, i) => sum + data[i], 0) / pixels.length;
+        let surround = 0;
+        for (const yy of [top - 2, bottom + 2])
+          for (const xx of [left - 2, right + 2])
+            surround += data[yy * w + xx] / 4;
+        const contrast = light ? mean - surround : surround - mean;
+        if (contrast < 55) return;
+        // Hace falta un margen de fondo alrededor de cada marca. Un trazo
+        // rodeado por otros similares suele pertenecer al dibujo.
+        let clear = 0;
+        for (let j = 0; j < 20; j++) {
+          const angle = (Math.PI * j) / 10;
+          const u = Math.floor(x + (dx * 0.5 + 3) * Math.cos(angle));
+          const v = Math.floor(y + (dy * 0.5 + 3) * Math.sin(angle));
+          const delta = data[v * w + u] - mean;
+          if ((light ? -delta : delta) > contrast * 0.6) clear++;
+        }
+        if (clear < 18) return;
+        // Una marca aislada tiene el centro más intenso que su periferia.
+        const center = data[Math.floor(y) * w + Math.floor(x)];
+        if ((light ? center - mean : mean - center) < -5) return;
+        marks.push({ x, y, size, contrast });
+      },
+    );
     // Limita el coste incluso si ya hay muchos trazos en la hoja.
     const candidates = marks
       .sort((a, b) => b.contrast - a.contrast)
@@ -283,15 +346,32 @@ export function detectMarks(frame: GrayFrame): Quad | null {
               candidates[d],
             ];
             const sizes = group.map((p) => p.size);
-            if (Math.min(...sizes) < 0.42 * Math.max(...sizes)) continue;
+            if (Math.min(...sizes) < 0.55 * Math.max(...sizes)) continue;
+            if (candidates[d].contrast < candidates[a].contrast * 0.6) continue;
+
             const q = orderCorners(group);
             if (!validQuad(q, w * h * 0.045)) continue;
+            const lengths = q.map((p, i) => distance(p, q[(i + 1) % 4]));
+            if (lengths.some((value, i) => value < lengths[(i + 2) % 4] * 0.6))
+              continue;
             const quality = area(q) * candidates[d].contrast;
+            if (
+              best &&
+              q.some((p) =>
+                best!.every(
+                  (b) => distance(b, p) > Math.min(...lengths) * 0.15,
+                ),
+              )
+            ) {
+              alternative = Math.max(alternative, Math.min(score, quality));
+            }
             if (quality > score) {
               best = q;
               score = quality;
             }
           }
   }
-  return best;
+  // Cuando compiten dos áreas distintas, espera otra vista o los toques
+  // del usuario en vez de anclar cuatro detalles de una escena recargada.
+  return alternative > score * 0.78 ? null : best;
 }

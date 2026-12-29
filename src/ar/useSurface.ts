@@ -87,7 +87,9 @@ export function useSurface(
           const ratio = Math.min(1, 416 / Math.max(width, height));
           canvas.width = Math.round(width * ratio);
           canvas.height = Math.round(height * ratio);
-          reset();
+          // Un giro del teléfono puede cambiar las dimensiones del vídeo.
+          // Conserva la referencia y la proporción del plano para relocalizar.
+          edit(null);
         }
         ctx.drawImage(player, 0, 0, canvas.width, canvas.height);
         const frame = grayscale(
@@ -135,7 +137,8 @@ export function useSurface(
     quad && mapping && !editing
       ? projectPlane(quad.map(mapping.toStage) as Quad, view.aspect, size)
       : null;
-  const marking = mode === "marks" && (!quad || !!editing);
+  const recovering = !!view?.aspect && !quad && !editing;
+  const marking = mode === "marks" && !recovering && (!quad || !!editing);
   const points = editing ?? [];
   const ordered = points.length === 4 ? orderCorners(points) : null;
   const valid = ordered && validQuad(ordered, 200);
@@ -161,6 +164,7 @@ export function useSurface(
     stage,
     plane,
     marking,
+    recovering,
     failure,
     reset: failure ? () => setRetry((n) => n + 1) : reset,
     putPoint,

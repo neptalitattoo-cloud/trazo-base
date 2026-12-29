@@ -1,134 +1,130 @@
 import { type GrayFrame, validQuad } from "./detection";
+import { sample, type Match } from "./features";
 import {
   computeHomography,
   distance,
   project,
+  type Homography,
   type Point,
   type Quad,
 } from "./homography";
 
-const radius = 9;
-type Template = { values: Float32Array; norm: number; step: number };
-type Patch = { fine: Template; coarse: Template; offset: Point };
+export type Patch = { center: Point; values: Float32Array; norm: number };
+const radius = 8;
 
-function template(
-  frame: GrayFrame,
-  x: number,
-  y: number,
-  step: number,
-): Template {
-  const values = new Float32Array((2 * Math.floor(radius / step) + 1) ** 2);
+export function capturePatch(frame: GrayFrame, center: Point): Patch {
+  const values = new Float32Array(81);
   let sum = 0,
     k = 0;
-  const r = Math.floor(radius / step) * step;
-  for (let j = -r; j <= r; j += step)
-    for (let i = -r; i <= r; i += step) {
-      const value = frame.data[(y + j) * frame.width + x + i];
-      sum += value;
-      values[k++] = value;
+  for (let y = -radius; y <= radius; y += 2)
+    for (let x = -radius; x <= radius; x += 2) {
+      const u = center.x + x - 0.5,
+        v = center.y + y - 0.5;
+      if (u < 0 || v < 0 || u >= frame.width - 1 || v >= frame.height - 1)
+        return { center, values, norm: 0 };
+      sum += values[k++] = sample(frame, u, v);
     }
-  const mean = sum / k;
-  let variance = 0;
+  let norm = 0;
   for (let i = 0; i < k; i++) {
-    values[i] -= mean;
-    variance += values[i] ** 2;
+    values[i] -= sum / k;
+    norm += values[i] ** 2;
   }
-  return { values, norm: Math.sqrt(variance), step };
+  return { center, values, norm: Math.sqrt(norm) };
 }
 
 export function capturePatches(frame: GrayFrame, quad: Quad) {
-  return quad.map((p) => {
-    const x = Math.max(
-      radius,
-      Math.min(frame.width - radius - 1, Math.floor(p.x)),
-    );
-    const y = Math.max(
-      radius,
-      Math.min(frame.height - radius - 1, Math.floor(p.y)),
-    );
-    return {
-      fine: template(frame, x, y, 1),
-      coarse: template(frame, x, y, 2),
-      offset: { x: p.x - x, y: p.y - y },
-    };
-  });
-}
-
-// NCC de media cero: los cambios globales de brillo y exposición no desplazan la marca.
-function correlate(
-  frame: GrayFrame,
-  t: Template,
-  x: number,
-  y: number,
-  scale: number,
-) {
-  const { step, values, norm } = t;
-  const r = Math.floor(radius / step) * step,
-    margin = Math.round(r * scale);
-  if (
-    x < margin ||
-    y < margin ||
-    x + margin >= frame.width ||
-    y + margin >= frame.height
-  )
-    return -1;
-  let dot = 0,
-    sum = 0,
-    squares = 0,
-    k = 0;
-  for (let j = -r; j <= r; j += step) {
-    const row = (y + Math.round(j * scale)) * frame.width + x;
-    for (let i = -r; i <= r; i += step) {
-      const v = frame.data[row + Math.round(i * scale)];
-      sum += v;
-      squares += v * v;
-      dot += v * values[k++];
-    }
-  }
-  const variance = squares - (sum * sum) / k;
-  return variance > k * 16 ? dot / (norm * Math.sqrt(variance)) : -1;
+  return quad.map((p) => capturePatch(frame, p));
 }
 
 export function hasTexture(patch: Patch) {
-  return patch.fine.norm >= 5 * Math.sqrt(patch.fine.values.length);
+  return patch.norm >= 6 * Math.sqrt(patch.values.length);
 }
 
-function match(
+// Deforma cada muestra del parche original con la homografía propuesta.
+// NCC elimina el nivel de luz local. La búsqueda sólo afina una hipótesis,
+// no limita el desplazamiento de la detección global.
+export function locate(
   frame: GrayFrame,
   patch: Patch,
-  predicted: Point,
+  h: Homography,
   range: number,
 ) {
   if (!hasTexture(patch)) return null;
-  let x = Math.round(predicted.x - patch.offset.x),
-    y = Math.round(predicted.y - patch.offset.y);
-  // Primera pasada a media resolución. Refina al píxel y prueba tres escalas
-  // alrededor del máximo, siempre contra el parche original para evitar deriva.
-  for (const t of [patch.coarse, patch.fine]) {
-    const coarse = t === patch.coarse;
-    const window = coarse ? range : 3;
-    const startX = x,
-      startY = y;
-    let best = -1,
-      displacement = Infinity;
-    for (const scale of coarse ? [1] : [1, 0.83, 1.18]) {
-      for (let j = -window; j <= window; j += t.step)
-        for (let i = -window; i <= window; i += t.step) {
-          const score = correlate(frame, t, startX + i, startY + j, scale);
-          if (
-            score > best + 1e-6 ||
-            (Math.abs(score - best) < 1e-6 && i * i + j * j < displacement)
-          ) {
-            best = score;
-            displacement = i * i + j * j;
-            x = startX + i;
-            y = startY + j;
-          }
-        }
+  const { center, values, norm } = patch;
+  const predicted = project(h, center);
+  const coords = new Float32Array(values.length * 2);
+  let k = 0,
+    minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (let j = -radius; j <= radius; j += 2)
+    for (let i = -radius; i <= radius; i += 2) {
+      const w = h[6] * (center.x + i) + h[7] * (center.y + j) + h[8];
+      const x =
+        (h[0] * (center.x + i) + h[1] * (center.y + j) + h[2]) / w - 0.5;
+      const y =
+        (h[3] * (center.x + i) + h[4] * (center.y + j) + h[5]) / w - 0.5;
+      coords[k++] = x;
+      coords[k++] = y;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
     }
-    if (!coarse && best < 0.7) return null;
+  let score = -1,
+    dx = 0,
+    dy = 0;
+  for (let step = range > 4 ? 2 : 1; step >= 1; step--) {
+    const r = step === 1 && range > 4 ? 2 : range,
+      cx = dx,
+      cy = dy;
+    for (let j = cy - r; j <= cy + r; j += step) {
+      if (minY + j < 0 || maxY + j >= frame.height - 1) continue;
+      for (let i = cx - r; i <= cx + r; i += step) {
+        if (minX + i < 0 || maxX + i >= frame.width - 1) continue;
+        let sum = 0,
+          squares = 0,
+          dot = 0;
+        for (let l = 0; l < values.length; l++) {
+          const v = sample(frame, coords[2 * l] + i, coords[2 * l + 1] + j);
+          sum += v;
+          squares += v * v;
+          dot += values[l] * v;
+        }
+        const variance = squares - (sum * sum) / values.length;
+        if (variance < values.length * 16) continue;
+        const ncc = dot / (Math.sqrt(variance) * norm);
+        if (
+          ncc > score + 1e-6 ||
+          (Math.abs(ncc - score) < 1e-6 && i * i + j * j < dx * dx + dy * dy)
+        ) {
+          score = ncc;
+          dx = i;
+          dy = j;
+        }
+      }
+    }
   }
-  return { x: x + patch.offset.x, y: y + patch.offset.y };
+  return {
+    from: center,
+    to: { x: predicted.x + dx, y: predicted.y + dy },
+    score,
+  };
+}
+
+export function correspondences(
+  frame: GrayFrame,
+  patches: Patch[],
+  h: Homography,
+  range: number,
+) {
+  const found: Match[] = [];
+  for (const patch of patches) {
+    const hit = locate(frame, patch, h, range);
+    if (hit && hit.score > 0.72) found.push(hit);
+  }
+  return found;
 }
 
 // Cuatro correspondencias siempre interpolan exactamente: medir el error sólo
@@ -183,6 +179,8 @@ function areaMinimum(q: Quad) {
   return distance(q[0], q[2]) * distance(q[1], q[3]) * 0.1;
 }
 
+// Si faltan esquinas, sólo se estima el movimiento local que realmente se
+// puede observar: una semejanza respaldada por dos o tres marcas cercanas.
 export function trackPatches(
   frame: GrayFrame,
   patches: Patch[],
@@ -190,12 +188,31 @@ export function trackPatches(
   predicted = previous,
   range = 14,
 ): Quad | null {
-  const found: Point[] = [];
-  for (let i = 0; i < 4; i++) {
-    const p = match(frame, patches[i], predicted[i], range);
-    if (!p) return null;
-    found.push(p);
+  const base = patches.map((p) => p.center) as Quad;
+  const h = computeHomography(base, predicted);
+  const found = correspondences(frame, patches, h, range);
+  if (found.length === 4) {
+    const q = found.map((m) => m.to) as Quad;
+    return consistentMotion(previous, q) ? q : null;
   }
-  const q = found as Quad;
+  if (found.length < 2) return null;
+  const pairs = found.map((m) => ({ from: project(h, m.from), to: m.to }));
+  const { from: a, to: b } = pairs[0];
+  const { from: c, to: d } = pairs.reduce((best, p) =>
+    distance(a, p.from) > distance(a, best.from) ? p : best,
+  );
+  const x = c.x - a.x,
+    y = c.y - a.y,
+    u = d.x - b.x,
+    v = d.y - b.y;
+  const cos = (u * x + v * y) / (x * x + y * y),
+    sin = (v * x - u * y) / (x * x + y * y);
+  if (Math.abs(cos - 1) > 0.075 || Math.abs(sin) > 0.09) return null;
+  const transform = (p: Point) => ({
+    x: b.x + cos * (p.x - a.x) - sin * (p.y - a.y),
+    y: b.y + sin * (p.x - a.x) + cos * (p.y - a.y),
+  });
+  if (pairs.some((m) => distance(transform(m.from), m.to) > 2.5)) return null;
+  const q = predicted.map(transform) as Quad;
   return consistentMotion(previous, q) ? q : null;
 }
