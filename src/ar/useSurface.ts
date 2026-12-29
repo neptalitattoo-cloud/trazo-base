@@ -7,7 +7,13 @@ import {
   type GrayFrame,
 } from "./detection";
 import { type Point, type Quad } from "./homography";
-import { cameraMapping, planeAspect, projectPlane } from "./projection";
+import {
+  cameraMapping,
+  planeAspect,
+  projectPlane,
+  mobileFocal,
+  tiltedPlane,
+} from "./projection";
 import {
   WebSurfaceTracker,
   type SurfaceMode,
@@ -26,6 +32,8 @@ export function useSurface(
   video: RefObject<HTMLVideoElement | null>,
   mode: SurfaceMode | null,
   zoom: number,
+  opticalZoom: number,
+  tilt: number,
 ) {
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
@@ -36,6 +44,7 @@ export function useSurface(
   const manual = useRef<Point[] | null>(null);
   const tracker = useRef<SurfaceTracker | null>(null);
   const lastFrame = useRef<GrayFrame | null>(null);
+  const lens = useRef(opticalZoom);
 
   function edit(points: Point[] | null) {
     manual.current = points;
@@ -50,20 +59,41 @@ export function useSurface(
   useLayoutEffect(() => {
     const node = stage.current,
       player = video.current;
+    if (!node) return;
+    const resize = () =>
+      setSize({ width: node.clientWidth, height: node.clientHeight });
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(node);
+    player?.addEventListener("resize", resize);
+    return () => {
+      observer.disconnect();
+      player?.removeEventListener("resize", resize);
+    };
+  }, [video, !!tilt]);
+
+  useLayoutEffect(() => {
+    lens.current = opticalZoom;
+    if (!tracker.current) return;
+    const retained = tracker.current.changeLens();
+    lastFrame.current = null;
+    edit(null);
+    setView(
+      (prev) =>
+        prev && { ...prev, ...searching, aspect: retained ? prev.aspect : 0 },
+    );
+  }, [opticalZoom]);
+
+  useLayoutEffect(() => {
+    const player = video.current;
     setView(undefined);
     setFailure(false);
     edit(null);
-    if (!node || !player || !mode) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      setSize({ width, height });
-    });
-    observer.observe(node);
+    if (!player || !mode) return;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) {
       setFailure(true);
-      observer.disconnect();
       return;
     }
     const session: SurfaceTracker = new WebSurfaceTracker(mode);
@@ -100,6 +130,7 @@ export function useSurface(
         if (manual.current !== null) return;
         const pose = session.update(frame);
         const videoSize = source;
+        const focal = mobileFocal(frame, lens.current);
         setView((prev) => {
           if (
             prev?.video === videoSize &&
@@ -112,7 +143,9 @@ export function useSurface(
             ...pose,
             video: videoSize,
             frame: { width: frame.width, height: frame.height },
-            aspect: prev?.aspect || (pose.quad ? planeAspect(pose.quad) : 0),
+            aspect:
+              prev?.aspect ||
+              (pose.quad ? planeAspect(pose.quad, frame, focal) : 0),
           };
         });
       } catch {
@@ -124,7 +157,6 @@ export function useSurface(
     request = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(request);
-      observer.disconnect();
       lastFrame.current = null;
       tracker.current = null;
     };
@@ -159,11 +191,36 @@ export function useSurface(
   function fix() {
     if (!valid || !lastFrame.current || !tracker.current || !view) return;
     const pose = tracker.current.anchor(lastFrame.current, ordered);
-    setView({ ...view, ...pose, aspect: planeAspect(ordered) });
+    setView({
+      ...view,
+      ...pose,
+      aspect: planeAspect(
+        ordered,
+        view.frame,
+        mobileFocal(view.frame, opticalZoom),
+      ),
+    });
     edit(null);
   }
+  const player = video.current;
+  const focal =
+    player?.videoWidth && player.videoHeight
+      ? mobileFocal(
+          { width: player.videoWidth, height: player.videoHeight },
+          opticalZoom * zoom,
+        ) *
+        Math.max(
+          size.width / player.videoWidth,
+          size.height / player.videoHeight,
+        )
+      : undefined;
+  const free =
+    !mode && tilt && size.width && size.height
+      ? tiltedPlane(size, tilt, focal)
+      : null;
   return {
     stage,
+    free,
     plane,
     marking,
     recovering,

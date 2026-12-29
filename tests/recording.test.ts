@@ -3,6 +3,7 @@ import {
   canShareVideo,
   elapsed,
   recordCamera,
+  recordingSize,
   unsupported,
   type Recording,
 } from "../src/recording";
@@ -25,7 +26,7 @@ class Recorder {
   mimeType: string;
   constructor(
     public stream: Stream,
-    options: { mimeType: string },
+    public options: { mimeType: string; videoBitsPerSecond: number },
   ) {
     Recorder.current = this;
     this.mimeType = options.mimeType;
@@ -33,6 +34,12 @@ class Recorder {
   start() {
     this.state = "recording";
   }
+  pause = vi.fn(() => {
+    this.state = "paused";
+  });
+  resume = vi.fn(() => {
+    this.state = "recording";
+  });
   stop = vi.fn(() => {
     this.state = "inactive";
   });
@@ -49,6 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   expect(track.stop).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("Grabación de la cámara", () => {
@@ -160,4 +168,150 @@ it("recupera lo grabado si falla la orden de detener", async () => {
   r.onstop?.();
   expect(finish).toHaveBeenCalledTimes(1);
   expect(await finish.mock.calls[0][0].text()).toBe("vídeo");
+});
+
+function cameraCanvas() {
+  const video = {
+    videoWidth: 1080,
+    videoHeight: 1920,
+    readyState: 4,
+  } as HTMLVideoElement;
+  const canvasTrack = { readyState: "live", stop: vi.fn() };
+  const ctx = { drawImage: vi.fn(), fillRect: vi.fn() };
+  const stream = {
+    getVideoTracks: () => [canvasTrack],
+    getTracks: () => [canvasTrack],
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    captureStream: vi.fn(() => stream),
+    getContext: () => ctx,
+  };
+  vi.stubGlobal("document", { createElement: vi.fn(() => canvas) });
+  let pending: FrameRequestCallback | undefined;
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    pending = cb;
+    return 42;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {
+    pending = undefined;
+  });
+  return {
+    video,
+    canvas,
+    ctx,
+    canvasTrack,
+    frame: (now: number) => pending?.(now),
+  };
+}
+
+describe("Grabación ligera y pausas", () => {
+  it.each([
+    [1080, 1920, 720, 1280],
+    [1920, 1080, 1280, 720],
+    [1440, 1080, 960, 720],
+    [400, 360, 400, 360],
+    [2160, 3840, 720, 1280],
+    [1920, 1920, 720, 720],
+  ])(
+    "conserva la orientación y proporción de %i × %i",
+    (w, h, width, height) => {
+      expect(recordingSize(w, h)).toEqual({ width, height });
+    },
+  );
+  it("solo dibuja el vídeo, limita los fps y encaja un giro sin recortar ni estirar", () => {
+    const { video, ctx, canvas, frame, canvasTrack } = cameraCanvas();
+    const recording = recordCamera(camera, vi.fn(), video) as Recording;
+    expect(recording.canvas).toBe(true);
+    expect(canvas).toMatchObject({ width: 720, height: 1280 });
+    expect(canvas.captureStream).toHaveBeenCalledWith(24);
+    expect(Recorder.current.options.videoBitsPerSecond).toBe(1_500_000);
+    for (let i = 0; i < 60; i++) frame((1000 * i) / 60);
+    expect(ctx.drawImage.mock.calls.length).toBeGreaterThanOrEqual(24);
+    expect(ctx.drawImage.mock.calls.length).toBeLessThanOrEqual(26);
+    for (const args of ctx.drawImage.mock.calls) {
+      expect(args[0]).toBe(video);
+      expect(args.slice(1)).toEqual([0, 0, 720, 1280]);
+    }
+    Object.assign(video, { videoWidth: 1920, videoHeight: 1080 });
+    frame(1100);
+    expect(ctx.drawImage).toHaveBeenLastCalledWith(video, 0, 437.5, 720, 405);
+    recording.dispose();
+    expect(canvasTrack.stop).toHaveBeenCalledOnce();
+  });
+  it("suma los tramos activos y entrega todos los fragmentos en un archivo al detener en pausa", async () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { video, frame, ctx, canvasTrack } = cameraCanvas();
+    const done = vi.fn();
+    const recording = recordCamera(camera, done, video) as Recording;
+    const r = Recorder.current;
+    now = 1700;
+    r.data("abc");
+    expect(recording.pause()).toBe(true);
+    expect(recording.pause()).toBe(false);
+    now = 11900;
+    frame(now);
+    expect(ctx.drawImage).toHaveBeenCalledOnce();
+    expect(recording.seconds()).toBe(1);
+    expect(recording.resume()).toBe(true);
+    expect(recording.resume()).toBe(false);
+    now = 12300;
+    frame(now);
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+    expect(recording.seconds()).toBe(2);
+    recording.pause();
+    recording.stop();
+    r.data("def");
+    r.onstop?.();
+    expect(done).toHaveBeenCalledOnce();
+    expect(await done.mock.calls[0][0].text()).toBe("abcdef");
+    expect(canvasTrack.stop).toHaveBeenCalledOnce();
+    expect(r.pause).toHaveBeenCalledTimes(2);
+    expect(r.resume).toHaveBeenCalledOnce();
+  });
+  it("congela el lienzo sin reiniciar el archivo cuando el navegador rechaza la pausa", () => {
+    const { video, frame, ctx } = cameraCanvas();
+    const recording = recordCamera(camera, vi.fn(), video) as Recording;
+    Recorder.current.pause.mockImplementation(() => {
+      throw Error();
+    });
+    expect(recording.pause()).toBe(true);
+    expect(recording.warning).toMatch(/congelada/);
+    frame(3000);
+    expect(ctx.drawImage).toHaveBeenCalledOnce();
+    expect(recording.resume()).toBe(true);
+    frame(6000);
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+    expect(Recorder.current.resume).not.toHaveBeenCalled();
+    recording.dispose();
+  });
+  it("mantiene la pausa si falla reanudar y admite reintentar", () => {
+    const { video, frame, ctx } = cameraCanvas();
+    const recording = recordCamera(camera, vi.fn(), video) as Recording;
+    recording.pause();
+    Recorder.current.resume.mockImplementationOnce(() => {
+      throw Error();
+    });
+    expect(recording.resume()).toBe(false);
+    frame(2000);
+    expect(ctx.drawImage).toHaveBeenCalledOnce();
+    expect(recording.warning).toMatch(/reanudar/);
+    expect(recording.resume()).toBe(true);
+    recording.dispose();
+  });
+  it("usa solo la pista de cámara si falla captureStream y no finge pausar la pista", () => {
+    const { video, canvas } = cameraCanvas();
+    canvas.captureStream.mockImplementation(() => {
+      throw Error();
+    });
+    const recording = recordCamera(camera, vi.fn(), video) as Recording;
+    expect(recording.canvas).toBe(false);
+    expect(Recorder.current.stream.tracks).toEqual([track]);
+    Object.assign(Recorder.current, { pause: undefined });
+    expect(recording.pause()).toBe(false);
+    expect(recording.warning).toContain("sigue grabándose");
+    recording.dispose();
+  });
 });

@@ -35,13 +35,19 @@ En **Dibujar en pantalla**, pon el papel sobre la pantalla iluminada. Arrastra l
 
 En **Dibujar con cámara**, elige cómo colocar el dibujo.
 
-- **Libre** permite mover el dibujo a mano. Apoya el teléfono en un soporte para mantener el encuadre.
+- **Libre** permite mover el dibujo a mano. Si el teléfono está inclinado y el borde superior de la hoja se ve más estrecho, abre **Perspectiva** y aumenta la inclinación. Puedes tomar una lectura con **Usar inclinación del teléfono** si el navegador da permiso. Es una aproximación para papel horizontal. Para ajustar las cuatro esquinas usa uno de los dos modos de anclaje.
 - **Hoja blanca** busca las cuatro esquinas de una hoja sobre un fondo que contraste. Deja un poco de mesa visible alrededor del papel.
 - **Marcar área** detecta cuatro cruces o puntos de alto contraste. También puedes tocar cuatro esquinas sobre el vídeo, arrastrarlas y pulsar **Fijar área**. Elige detalles visibles cerca de cada esquina. Si una zona es uniforme, aparece **Sin contraste · Área fija**. En ese caso apoya el teléfono o añade marcas y pulsa **Recalibrar**.
 
-Con el dibujo anclado, arrastra o pellizca para ajustar su posición dentro del papel. **Ajustar** muestra la escala y el giro. **Bloquear posición** evita mover el dibujo por accidente y permite seguir cambiando de paso y opacidad. **Zoom** alterna entre 1x y 2x en la cámara. Si tapas una esquina, la aplicación conserva la última posición mientras intenta recuperar el anclaje. Si no lo recupera, deja las esquinas a la vista y pulsa **Recalibrar**.
+Con el dibujo anclado, arrastra o pellizca para ajustar su posición dentro del papel. Las flechas permiten afinar la posición. Mantenlas pulsadas para seguir moviendo el dibujo. **Ajustar** muestra la escala y el giro. **Bloquear posición** evita mover el dibujo por accidente y permite seguir cambiando de paso y opacidad.
 
-**Pantalla completa** despeja el área de dibujo y conserva las flechas de paso. **Bloquear pantalla** oculta los controles hasta que toques **Desbloquear**. Al cambiar al calco en pantalla o salir del proyector, se apaga la cámara. Los fotogramas se procesan en el dispositivo.
+El anclaje estima las proporciones reales del papel a partir de las cuatro esquinas. Si dos lados se ven casi paralelos, usa una distancia focal aproximada. Si pierdes el anclaje, deja las esquinas a la vista y pulsa **Recalibrar**. Tras cambiar de lente, vuelve a marcar las áreas sin textura.
+
+En la cámara, **0,5x** necesita una lente ultra gran angular o un zoom compatible. Si el navegador no da acceso, aparece un aviso. A **2x** el aumento puede ser digital y aplicarse solo al visor. Mantén pulsado **Ver papel** para ocultar el dibujo o activa **Solo dibujo** para verlo sobre fondo blanco.
+
+En **Pantalla completa**, abre **Ajustes** para cambiar el encuadre, el anclaje o la posición. **Bloquear pantalla** conserva la grabación y los pasos. Toca el ojo tachado para dejar solo la grabación y toca el fondo para recuperar los controles. Mantén pulsado **Desbloquear** un segundo para salir del bloqueo.
+
+**Grabar** guarda solo la cámara, sin sonido, plantilla ni controles. **Pausar** y **Reanudar** mantienen un único vídeo. El contador descuenta las pausas. Si el navegador solo permite congelar la imagen, un aviso indica que el archivo puede incluir ese tiempo. El visor pide 1080p y la grabación usa un lienzo independiente de hasta 720p a unos 24 fps y 1,5 Mb/s. Si no se puede grabar el lienzo, se usa la pista de cámara, que puede generar un archivo mayor y requiere detener la grabación para cambiar de lente. Todo el proceso es local.
 
 La cámara, la pantalla completa y la opción de mantener la pantalla encendida dependen del dispositivo y del navegador. Para probar la caché sin conexión usa la compilación de producción en localhost o HTTPS y espera a que termine la primera carga.
 

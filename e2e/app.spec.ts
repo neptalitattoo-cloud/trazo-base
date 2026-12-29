@@ -1341,10 +1341,10 @@ test("Proyector solicita la cámara trasera y detiene todas las pistas al cambia
     ),
   ).toBeVisible();
   await expect(dialog.getByRole("slider")).toHaveCount(3);
-  const zoom = dialog.getByLabel("Zoom de cámara");
-  await expect(zoom).toContainText("1x");
-  await zoom.click();
-  await expect(zoom).toContainText("2x");
+  const zoom = dialog.getByRole("group", { name: "Zoom de cámara" });
+  await expect(zoom.getByText("1x")).toHaveAttribute("aria-pressed", "true");
+  await zoom.getByText("2x").click();
+  await expect(zoom.getByText("2x")).toHaveAttribute("aria-pressed", "true");
   await expect(dialog.locator("video")).toHaveCSS(
     "transform",
     "matrix(2, 0, 0, 2, 0, 0)",

@@ -443,6 +443,19 @@ describe("Recuperación de una hoja sin textura", () => {
     for (let i = 0; i < 4; i++) tracker.update(blank(80));
     return tracker;
   }
+  it("descarta la pose anterior al cambiar de lente y conserva la referencia de la hoja", () => {
+    const tracker = new WebSurfaceTracker("paper");
+    tracker.anchor(start, q);
+    expect(tracker.changeLens()).toBe(true);
+    expect(tracker.update(blank(80)).quad).toBeNull();
+    const moved = shift(q, 25, -12);
+    tracker.update(paper(moved));
+    close(tracker.update(paper(moved)).quad, moved, 2);
+    const fixed = new WebSurfaceTracker("marks");
+    fixed.anchor(blank(80), q);
+    expect(fixed.changeLens()).toBe(false);
+    expect(fixed.update(blank(80)).quad).toBeNull();
+  });
   it("exige dos detecciones, conserva la orientación más cercana y recuerda la corrección", () => {
     const tracker = lose();
     const moved = shift(q, 25, -12);

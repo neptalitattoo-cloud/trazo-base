@@ -21,6 +21,7 @@ export interface SurfaceTracker<Sample = GrayFrame> {
   update(sample: Sample): SurfacePose;
   anchor(sample: Sample, quad: Quad): SurfacePose;
   reset(): void;
+  changeLens(): boolean;
   turnAround(): Quad | null;
 }
 
@@ -72,6 +73,19 @@ export class WebSurfaceTracker implements SurfaceTracker {
     this.reference = this.reliable = this.remembered = null;
     this.uncertain = false;
     this.lost = 0;
+  }
+
+  // Tras un cambio óptico los píxeles anteriores ya no identifican la
+  // posición. Conserva la referencia para reconocer el mismo papel y su giro.
+  changeLens() {
+    if (!this.reference?.textured) {
+      this.reset();
+      return false;
+    }
+    this.raw = this.pose = this.pending = null;
+    this.reliable = null;
+    this.uncertain = false;
+    return true;
   }
 
   anchor(frame: GrayFrame, q: Quad): SurfacePose {

@@ -1,8 +1,11 @@
+import { TraceAdjustments } from "../src/TraceAdjustments";
+import { findLenses, lensType, supportsWideZoom } from "../src/lenses";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   CompactHelp,
+  DrawingView,
   Peek,
   TraceArtwork,
   TraceSteps,
@@ -11,6 +14,7 @@ import {
 import { traceTip } from "../src/catalog";
 import {
   defaultFraming,
+  nudge,
   loadProgress,
   referenceStyle,
   removePaper,
@@ -36,6 +40,7 @@ const adjusted = {
   opacity: 64,
   zoom: 2,
   angle: -72,
+  tilt: 12,
   flipped: true,
   position: { x: 0.21, y: -0.3, zoom: 1.4 },
   grid: true,
@@ -83,6 +88,7 @@ describe("Ajustes del calco", () => {
       position: { x: 0, y: 0, zoom: 1 },
       opacity: 55,
       angle: 0,
+      tilt: 0,
       zoom: 1,
       grid: false,
       flipped: false,
@@ -229,5 +235,142 @@ describe("Cámara", () => {
     track.applyConstraints.mockRejectedValue(new Error());
     expect(await nativeZoom(track as unknown as MediaStreamTrack, 2)).toBe(1);
     expect(await nativeZoom({} as MediaStreamTrack, 2)).toBe(1);
+  });
+});
+
+describe("Ajustes de campo", () => {
+  it.each([true, false])(
+    "ofrece los mismos ajustes al ampliar con cámara = %s",
+    (camera) => {
+      const html = renderToStaticMarkup(
+        createElement(TraceAdjustments, {
+          framing: defaultFraming(camera),
+          camera,
+          expanded: true,
+          anchored: false,
+          fixed: true,
+          setFixed: vi.fn(),
+          adjust: vi.fn(),
+          setPosition: vi.fn(),
+          expand: vi.fn(),
+          reset: vi.fn(),
+        }),
+      );
+      for (const label of [
+        "Opacidad",
+        "Escala",
+        "Girar",
+        "Voltear",
+        "0,5",
+        "1x",
+        "2x",
+        "Ajustar posición",
+      ])
+        expect(html).toContain(label);
+      expect(html.match(/aria-label="Mover [^"]+" disabled/g)).toHaveLength(4);
+      expect(html.includes("Perspectiva")).toBe(camera);
+      expect(html).not.toContain("Pantalla completa");
+    },
+  );
+  it("mueve el dibujo medio punto porcentual dentro del plano sin cambiar su escala", () => {
+    const start = { ...adjusted.position, x: 0, y: 0 };
+    expect(nudge(start, -1, 0)).toEqual({ ...start, x: -0.005 });
+    expect(nudge(start, 0, 1)).toEqual({ ...start, y: 0.005 });
+    expect(nudge({ x: 0.9, y: 0, zoom: 1 }, 1, 0).x).toBe(0.9);
+  });
+  it("explica cómo recuperar la barra y cómo volver de Solo dibujo", () => {
+    const html = renderToStaticMarkup(
+      createElement(Unlock, {
+        unlock: vi.fn(),
+        move: vi.fn(),
+        left: true,
+        minimize: vi.fn(),
+      }),
+    );
+    expect(html).toContain("Solo grabación");
+    expect(html).toContain("Toca el fondo");
+    const render = (solo: boolean) =>
+      renderToStaticMarkup(
+        createElement(DrawingView, { solo, toggle: vi.fn() }),
+      );
+    expect(render(false)).toContain("Solo dibujo");
+    expect(render(true)).toContain("Volver a la cámara");
+  });
+  it("lee ajustes antiguos y guarda 0,5x con inclinación", () => {
+    const getItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem });
+    getItem.mockReturnValue(JSON.stringify({ ...adjusted, tilt: undefined }));
+    expect(loadProgress(source)?.tilt).toBe(0);
+    getItem.mockReturnValue(
+      JSON.stringify({ ...adjusted, zoom: 0.5, tilt: -45 }),
+    );
+    expect(loadProgress(source)).toMatchObject({ zoom: 0.5, tilt: -45 });
+    getItem.mockReturnValue(JSON.stringify({ ...adjusted, tilt: 46 }));
+    expect(loadProgress(source)).toBeNull();
+  });
+});
+
+describe("Cámara ultra gran angular", () => {
+  it.each([
+    "Back Ultra Wide Camera",
+    "Ultra Wide",
+    "Ultra gran angular",
+    "Cámara trasera ultra gran angular",
+    "Ultraweitwinkel",
+    "Rückkamera 0,5×",
+    "Back 0.5x",
+  ])("reconoce %s", (label) => {
+    expect(lensType(label)).toBe("wide");
+  });
+  it("distingue la cámara triple de una lente dedicada y descarta micrófonos y cámaras frontales", () => {
+    expect(
+      findLenses(
+        [
+          "Front Ultra Wide",
+          "Back Triple Camera",
+          "Back Camera",
+          "Cámara trasera ultra gran angular",
+        ].map((label, i) => ({
+          label,
+          kind: "videoinput",
+          deviceId: String(i),
+        })),
+      ),
+    ).toEqual({ wide: "3", virtual: "1", main: "2" });
+    expect(
+      findLenses([
+        {
+          label: "Back Ultra Wide Camera",
+          kind: "audioinput",
+          deviceId: "mic",
+        },
+      ]).wide,
+    ).toBeUndefined();
+    expect(lensType("Cámara frontal 0,5x")).toBeUndefined();
+    expect(lensType("")).toBeUndefined();
+  });
+  it.each([0.5, 0.55, 0.6, 1])(
+    "comprueba si el zoom unificado llega a %s y verifica la orden",
+    async (min) => {
+      const applyConstraints = vi.fn();
+      const track = {
+        getCapabilities: () => ({ zoom: { min, max: 5 } }),
+        applyConstraints,
+      } as unknown as MediaStreamTrack;
+      expect(supportsWideZoom(track)).toBe(min <= 0.6);
+      expect(await nativeZoom(track, 0.5)).toBe(min);
+      expect(applyConstraints).toHaveBeenCalledWith({
+        advanced: [{ zoom: min }],
+      });
+    },
+  );
+  it("no da por válido un 0,5x que el navegador ha ignorado", async () => {
+    const track = {
+      getCapabilities: () => ({ zoom: { min: 0.5, max: 4 } }),
+      getSettings: () => ({ zoom: 1 }),
+      applyConstraints: vi.fn(),
+    } as unknown as MediaStreamTrack;
+    expect(await nativeZoom(track, 0.5)).toBe(1);
+    expect(supportsWideZoom({} as MediaStreamTrack)).toBe(false);
   });
 });

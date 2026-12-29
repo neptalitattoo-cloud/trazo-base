@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Download, Share, X } from "lucide-react";
+import { Download, Pause, Play, Share, X } from "lucide-react";
 import {
   canShareVideo,
   elapsed,
@@ -129,7 +129,10 @@ function Preview({
 // última entrega asíncrona de MediaRecorder y durante la vista previa.
 export function useCameraRecorder() {
   const active = useRef<Recording | null>(null);
-  const [phase, setPhase] = useState<"idle" | "recording" | "stopping">("idle");
+  const [phase, setPhase] = useState<
+    "idle" | "recording" | "paused" | "stopping"
+  >("idle");
+  const [warning, setWarning] = useState("");
   const [result, setResult] = useState<File | string | null>(null);
   const [asking, setAsking] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -154,22 +157,43 @@ export function useCameraRecorder() {
     active.current.stop();
   }, []);
 
-  function start(stream: MediaStream | null) {
+  function start(video: HTMLVideoElement | null) {
     if (active.current) return;
     setResult(null);
     setSaved(false);
     setConfirm(false);
-    const recording = recordCamera(stream, (file) => {
-      active.current = null;
-      setPhase("idle");
-      setAsking(false);
-      if (typeof file === "string") pending.current = null;
-      setResult(file);
-    });
+    setWarning("");
+    const recording = recordCamera(
+      video?.srcObject as MediaStream | null,
+      (file) => {
+        active.current = null;
+        setPhase("idle");
+        setAsking(false);
+        if (typeof file === "string") pending.current = null;
+        setResult(file);
+        setWarning("");
+      },
+      video ?? undefined,
+    );
     if (typeof recording === "string") return setResult(recording);
     active.current = recording;
     setPhase("recording");
   }
+
+  function togglePause() {
+    const current = active.current;
+    if (!current) return;
+    if (phase === "paused") {
+      if (current.resume()) setPhase("recording");
+    } else if (current.pause()) setPhase("paused");
+    setWarning(current.warning);
+  }
+
+  const seconds = useCallback(() => active.current?.seconds() ?? 0, []);
+  const canSwitchLens = useCallback(
+    () => !active.current || active.current.canvas,
+    [],
+  );
 
   function cancel() {
     pending.current = null;
@@ -192,7 +216,7 @@ export function useCameraRecorder() {
       if (confirm) setConfirm(false);
       else close();
     } else if (asking) cancel();
-    else if (phase === "recording") {
+    else if (phase === "recording" || phase === "paused") {
       pending.current = leave;
       setAsking(true);
     } else if (phase === "idle") {
@@ -206,7 +230,9 @@ export function useCameraRecorder() {
       <button className="primary" onClick={stop}>
         Detener y ver vídeo
       </button>
-      <button onClick={cancel}>Seguir grabando</button>
+      <button onClick={cancel}>
+        {phase === "paused" ? "Mantener en pausa" : "Seguir grabando"}
+      </button>
     </RecordingDialog>
   ) : (
     result instanceof File && (
@@ -225,6 +251,10 @@ export function useCameraRecorder() {
   );
   return {
     phase,
+    togglePause,
+    seconds,
+    warning,
+    canSwitchLens,
     stop,
     start,
     guard,
@@ -245,24 +275,20 @@ export function CameraRecorder({
   digital: boolean;
   hidden: boolean;
 }) {
-  const { phase, error, clear, stop } = recorder;
-  const [seconds, setSeconds] = useState(0);
+  const { phase, error, clear, stop, seconds, warning, togglePause } = recorder;
+  const [time, setTime] = useState(0);
   useEffect(() => {
+    const sync = () => setTime(seconds());
+    sync();
     if (phase !== "recording") return;
-    setSeconds(0);
-    const start = performance.now();
-    const timer = window.setInterval(() => {
-      setSeconds(Math.floor((performance.now() - start) / 1000));
-    }, 250);
+    const timer = window.setInterval(sync, 200);
     return () => clearInterval(timer);
-  }, [phase]);
+  }, [phase, seconds]);
 
+  const paused = phase === "paused";
+  const running = paused || phase === "recording";
   const label =
-    phase === "idle"
-      ? "Grabar"
-      : phase === "recording"
-        ? "Detener"
-        : "Preparando…";
+    phase === "idle" ? "Grabar" : running ? "Detener" : "Preparando…";
   return (
     <div
       className="camera-recorder"
@@ -271,17 +297,32 @@ export function CameraRecorder({
     >
       {(!hidden || phase !== "idle") && (
         <>
-          <button
-            className="record-toggle"
-            onClick={phase === "idle" ? start : stop}
-            data-phase={phase}
-            disabled={phase === "stopping"}
-            aria-label={label}
-          >
-            {label}
-            {phase === "recording" && <time>{elapsed(seconds)}</time>}
-          </button>
-          {digital && <small>El vídeo se graba sin el zoom de pantalla.</small>}
+          <div className="record-pill" data-phase={phase}>
+            <button
+              className="record-toggle"
+              onClick={phase === "idle" ? start : stop}
+              data-phase={phase}
+              disabled={phase === "stopping"}
+              aria-label={label}
+              title={label}
+            >
+              {running ? <time>{elapsed(time)}</time> : label}
+            </button>
+            {running && (
+              <button
+                onClick={togglePause}
+                aria-label={paused ? "Reanudar" : "Pausar"}
+              >
+                {paused ? <Play /> : <Pause />}
+                {paused ? "Reanudar" : "Pausar"}
+              </button>
+            )}
+          </div>
+          {warning ? (
+            <small role="status">{warning}</small>
+          ) : (
+            digital && <small>El vídeo se graba sin el zoom de pantalla.</small>
+          )}
         </>
       )}
       {error && (

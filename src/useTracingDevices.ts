@@ -1,4 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  findLenses,
+  lensType,
+  nativeZoom,
+  supportsWideZoom,
+  wideUnavailable,
+} from "./lenses";
+export { nativeZoom } from "./lenses";
 
 // Al cambiar de aplicación se libera la cámara y el bloqueo de suspensión.
 // Volver a primer plano crea una sesión nueva, incluso al volver desde la caché.
@@ -47,61 +61,30 @@ export function cameraError(error: unknown) {
   }
 }
 
-type ZoomCapabilities = MediaTrackCapabilities & {
-  zoom?: { min: number; max: number; step?: number };
-};
-type ZoomSettings = MediaTrackSettings & { zoom?: number };
-
-export async function nativeZoom(track: MediaStreamTrack, zoom: number) {
-  const current = () => {
-    try {
-      return (track.getSettings?.() as ZoomSettings | undefined)?.zoom;
-    } catch {
-      return undefined;
-    }
-  };
-  try {
-    const limits = (track.getCapabilities?.() as ZoomCapabilities | undefined)
-      ?.zoom;
-    if (!limits) return 1;
-    const target = Math.min(limits.max, Math.max(limits.min, zoom));
-    if (current() === target) return target;
-    await track.applyConstraints({
-      advanced: [{ zoom: target } as MediaTrackConstraintSet],
-    });
-    // Los navegadores pueden ignorar restricciones avanzadas sin rechazarlas.
-    return current() ?? target;
-  } catch {
-    return current() ?? 1;
-  }
-}
+type CameraSession = { select: (zoom: number) => void };
 
 export function useTracingDevices(
   camera: boolean,
   zoom: number,
   interrupt: () => void,
+  canSwitchLens: () => boolean,
+  restoreZoom: (value: number) => void,
 ) {
   const video = useRef<HTMLVideoElement>(null);
   const [unavailable, setUnavailable] = useState("");
+  const [notice, setNotice] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [track, setTrack] = useState<MediaStreamTrack>();
-  const [applied, setApplied] = useState(1);
+  const [session, setSession] = useState<CameraSession>();
+  const [applied, setApplied] = useState({ optical: 1, digital: 1 });
   const visible = useVisible(interrupt);
-  // Al pulsar 2x y 1x enseguida, espera a que se aplique el primer cambio
-  // antes de comprobar el valor que tiene la pista.
-  const zoomQueue = useRef(Promise.resolve());
+  const restore = useEffectEvent(restoreZoom);
+  useEffect(() => session?.select(zoom), [session, zoom]);
   useEffect(() => {
-    if (!track) return;
-    let active = true;
-    zoomQueue.current = zoomQueue.current.then(async () => {
-      if (!active) return;
-      const value = await nativeZoom(track, zoom);
-      if (active) setApplied(value);
-    });
-    return () => {
-      active = false;
-    };
-  }, [track, zoom]);
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   useEffect(() => {
     if (!visible || !navigator.wakeLock) return;
     let active = true;
@@ -123,72 +106,210 @@ export function useTracingDevices(
 
   useEffect(() => {
     setUnavailable("");
-    setTrack(undefined);
-    setApplied(1);
+    setNotice("");
+    setSession(undefined);
+    setApplied({ optical: 1, digital: 1 });
     const player = video.current;
     if (!visible || !camera || !player) return;
     let active = true;
     let stream: MediaStream | undefined;
+    let track: MediaStreamTrack | undefined;
+    let mainId: string | undefined;
+    let dedicated = false;
+    let selected = 1;
+    let generation = 0;
+    let queue = Promise.resolve();
     const stop = () => {
       player.removeEventListener("error", failed);
-      stream?.getTracks().forEach((track) => {
-        track.removeEventListener("ended", failed);
-        track.stop();
+      stream?.getTracks().forEach((t) => {
+        t.removeEventListener("ended", failed);
+        t.stop();
       });
       stream = undefined;
+      track = undefined;
       player.srcObject = null;
     };
     function failed(error: unknown) {
-      if (active) {
-        active = false;
-        interrupt();
-        stop();
-        setUnavailable(cameraError(error));
-      }
+      if (!active) return;
+      active = false;
+      interrupt();
+      stop();
+      setUnavailable(cameraError(error));
     }
-    const start = async () => {
-      try {
-        const feed =
-          await navigator.mediaDevices.getUserMedia(cameraConstraints);
-        // El permiso puede llegar cuando el usuario ya ha cambiado de modo.
-        if (!active) {
-          feed.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        stream = feed;
-        stream
-          .getTracks()
-          .forEach((track) => track.addEventListener("ended", failed));
-        const videos = stream.getVideoTracks?.();
-        if (videos && (!videos.length || videos[0].readyState === "ended")) {
-          failed(undefined);
-          return;
-        }
-        setTrack(videos?.[0]);
-        player.addEventListener("error", failed);
-        player.srcObject = stream;
-        await player.play();
-      } catch (error) {
-        failed(error);
+
+    async function open(id?: string) {
+      // iOS puede exigir que soltemos la cámara anterior antes de abrir otra.
+      stop();
+      const feed = await navigator.mediaDevices.getUserMedia(
+        id
+          ? {
+              video: { ...cameraConstraints.video, deviceId: { exact: id } },
+            }
+          : cameraConstraints,
+      );
+      if (!active) {
+        feed.getTracks().forEach((t) => t.stop());
+        return;
       }
-    };
-    void start();
+      stream = feed;
+      const videos = feed.getVideoTracks?.();
+      track = videos?.[0];
+      if (videos && (!track || track.readyState === "ended")) throw Error();
+      dedicated = lensType(track?.label ?? "") === "wide";
+      player!.srcObject = feed;
+      await player!.play();
+      if (!active) return;
+      player!.addEventListener("error", failed);
+      feed.getTracks().forEach((t) => t.addEventListener("ended", failed));
+    }
+
+    async function start() {
+      await open();
+      if (!active) return;
+      // Tras el permiso aparecen las etiquetas y los identificadores locales.
+      let devices: MediaDeviceInfo[] = [];
+      try {
+        devices = await navigator.mediaDevices.enumerateDevices();
+      } catch {
+        // El zoom unificado puede funcionar sin lista de cámaras.
+      }
+      if (!active) return;
+      const lenses = findLenses(devices);
+      const currentId = () => {
+        try {
+          return track?.getSettings?.()?.deviceId;
+        } catch {
+          return undefined;
+        }
+      };
+      const initialId = currentId();
+      dedicated ||= !!initialId && initialId === lenses.wide;
+      mainId = dedicated ? lenses.main : initialId;
+      if (dedicated) selected = 0.5;
+      async function select(target: number, version: number) {
+        if (!active || version !== generation) return;
+        let optical = 1;
+        let message = "";
+        const wide = target === 0.5;
+        if (wide && !dedicated && track && supportsWideZoom(track)) {
+          optical = await nativeZoom(track, 0.5);
+        }
+        if (!active) return;
+        const candidate = lenses.wide ?? lenses.virtual;
+        const needWide = wide && !dedicated && optical > 0.6;
+        const change = needWide
+          ? candidate && candidate !== currentId()
+          : !wide && dedicated;
+        if (change && !canSwitchLens()) {
+          setNotice(
+            "Detén la grabación antes de cambiar de cámara en este navegador.",
+          );
+          restore(selected);
+          return;
+        }
+        if (needWide && change) {
+          try {
+            await open(candidate);
+            if (!active) return;
+            // Una cámara triple es solo una candidata. Hay que comprobar
+            // que su pista permite abrir el campo antes de indicar 0,5x.
+            const actual = currentId();
+            dedicated =
+              candidate === lenses.wide && (!actual || actual === candidate);
+            if (!dedicated && track && supportsWideZoom(track))
+              optical = await nativeZoom(track, 0.5);
+          } catch {
+            dedicated = false;
+          }
+          if (!active) return;
+          if (!dedicated && optical > 0.6) await open(mainId);
+        } else if (!wide && dedicated) {
+          try {
+            await open(mainId);
+          } catch {
+            if (!active) return;
+            await open();
+          }
+        }
+        if (!active) return;
+        if (dedicated) {
+          optical = 0.5;
+          if (!wide) {
+            target = 0.5;
+            message = "Solo está disponible la cámara de 0,5x.";
+          }
+        } else if (!wide || optical > 0.6) {
+          if (wide) {
+            message = wideUnavailable;
+            target = 1;
+          }
+          optical = track ? await nativeZoom(track, target) : 1;
+        }
+        if (!active || version !== generation) return;
+        selected = target;
+        setApplied({
+          optical,
+          digital: target < 1 ? 1 : Math.max(1, target / optical),
+        });
+        if (message) {
+          setNotice(message);
+          restore(target);
+        }
+      }
+      setSession({
+        select(target) {
+          const version = ++generation;
+          queue = queue.then(() => select(target, version)).catch(failed);
+        },
+      });
+    }
+    void start().catch(failed);
     return () => {
       active = false;
       stop();
     };
-  }, [camera, visible, attempt, interrupt]);
+  }, [camera, visible, attempt, interrupt, canSwitchLens]);
   return {
     video,
     unavailable: camera ? unavailable : "",
     retry: () => setAttempt((n) => n + 1),
-    digitalZoom: Math.max(1, zoom / applied),
+    digitalZoom: applied.digital,
+    opticalZoom: applied.optical,
+    notice,
   };
 }
 
 export function useFullScreen() {
   const workspace = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
+
+  // Las barras de iOS pueden reducir la zona visible antes de actualizar dvh.
+  // Solo compensamos la parte que aún queda fuera del área visible.
+  useLayoutEffect(() => {
+    const node = workspace.current;
+    const viewport = window.visualViewport;
+    if (!node || !viewport) return;
+    const measure = () => {
+      const covered =
+        node.getBoundingClientRect().bottom -
+        viewport.offsetTop -
+        viewport.height;
+      node.style.setProperty(
+        "--bar-offset",
+        Math.max(0, viewport.scale === 1 ? covered : 0) + "px",
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    viewport.addEventListener("resize", measure);
+    viewport.addEventListener("scroll", measure);
+    return () => {
+      observer.disconnect();
+      viewport.removeEventListener("resize", measure);
+      viewport.removeEventListener("scroll", measure);
+    };
+  }, []);
 
   useEffect(() => {
     const node = workspace.current;

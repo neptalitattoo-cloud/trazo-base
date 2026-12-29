@@ -1,7 +1,9 @@
+import { TraceAdjustments, ZoomChoices } from "./TraceAdjustments";
 import { CameraRecorder, useCameraRecorder } from "./CameraRecorder";
 import {
   Calibration,
   CompactHelp,
+  DrawingView,
   Corners,
   SurfaceControls,
   SurfaceStatus,
@@ -15,6 +17,7 @@ import { useSurface } from "./ar/useSurface";
 import {
   defaultFraming,
   loadProgress,
+  nudge,
   saveProgress,
   selectTraceStep,
   type Framing,
@@ -38,22 +41,16 @@ import {
   Sparkles,
   Tablet,
   ChevronLeft,
-  FlipHorizontal,
-  Grid3X3,
   ImagePlus,
   Images,
   LockKeyhole,
-  LockKeyholeOpen,
-  Maximize,
-  Move,
   Minimize,
-  RotateCcw,
   SlidersHorizontal,
   Sun,
   VideoOff,
 } from "lucide-react";
 import { categories, categoryFor, type Category } from "./catalog";
-import { centered, transformReference, type Crop } from "./crop";
+import { transformReference, type Crop } from "./crop";
 import { decode } from "./engine";
 import { Templates, type Favorites } from "./Templates";
 import { usePhotoGestures } from "./usePhotoGestures";
@@ -340,40 +337,6 @@ function Method({
   );
 }
 
-function Range({
-  label,
-  min,
-  max,
-  value,
-  set,
-  disabled,
-}: {
-  label: string;
-  min: number;
-  max: number;
-  value: number;
-  disabled?: boolean;
-  set: (value: number) => void;
-}) {
-  const display = value + (label === "Girar" ? "°" : "%");
-  return (
-    <label>
-      {label}
-      <input
-        type="range"
-        disabled={disabled}
-        min={min}
-        max={max}
-        value={value}
-        aria-label={label}
-        aria-valuetext={display}
-        onChange={(event) => set(+event.target.value)}
-      />
-      <strong>{display}</strong>
-    </label>
-  );
-}
-
 type BackGuard = { intercept: () => boolean };
 
 function Workspace({
@@ -399,7 +362,7 @@ function Workspace({
   const [framing, setFraming] = useState<Framing>(
     () => loadProgress(source) ?? defaultFraming(initialCamera),
   );
-  const { grid, position, angle, flipped, opacity, zoom } = framing;
+  const { grid, position, angle, flipped, opacity, zoom, tilt } = framing;
   const [undo, setUndo] = useState<Framing>();
   const [peek, setPeek] = useState(false);
   function adjust(changes: Partial<Framing>) {
@@ -434,26 +397,51 @@ function Workspace({
 
   const [mode, setMode] = useState<SurfaceMode | null>(null);
   const [fixed, setFixed] = useState(false);
-  const [adjusting, setAdjusting] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [solo, setSolo] = useState(false);
+  const [minimal, setMinimal] = useState(false);
+  const [hint, setHint] = useState(false);
+  useEffect(() => {
+    if (!minimal) return;
+    setHint(true);
+    const timer = window.setTimeout(() => setHint(false), 3000);
+    return () => clearTimeout(timer);
+  }, [minimal]);
   const recorder = useCameraRecorder();
-  const { video, unavailable, retry, digitalZoom } = useTracingDevices(
-    camera,
-    zoom,
-    recorder.stop,
-  );
+  const { video, unavailable, retry, digitalZoom, opticalZoom, notice } =
+    useTracingDevices(
+      camera,
+      zoom,
+      recorder.stop,
+      recorder.canSwitchLens,
+      (zoom) => adjust({ zoom }),
+    );
   const { workspace, expanded, toggle } = useFullScreen();
-  const surface = useSurface(video, unavailable ? null : mode, digitalZoom);
+  useEffect(() => {
+    if (!expanded) setDrawer(false);
+  }, [expanded]);
+  const surface = useSurface(
+    video,
+    unavailable ? null : mode,
+    digitalZoom,
+    opticalZoom,
+    camera ? tilt : 0,
+  );
   const { plane, marking } = surface;
   const screen = useScreenPlane(surface.stage, !camera);
   const gestures = usePhotoGestures(
     setPosition,
     transformReference,
-    plane ?? screen.plane,
+    plane ?? surface.free ?? screen.plane,
   );
   useImperativeHandle(guard, () => ({
     intercept() {
       if (recorder.guard(back) || locked) return true;
       if (!expanded) return false;
+      if (drawer) {
+        setDrawer(false);
+        return true;
+      }
       void toggle();
       return true;
     },
@@ -476,13 +464,15 @@ function Workspace({
   function changeSurface(next: SurfaceMode | null) {
     if (mode === next) return;
     setMode(next);
-    setAdjusting(false);
+    setSolo(false);
     setFixed(false);
   }
   function switchMode(project: boolean) {
     if (camera === project) return;
     function switchTo() {
       setLocked(false);
+      setMinimal(false);
+      setSolo(false);
       setCamera(project);
       changeSurface(null);
       setUndo(undefined);
@@ -495,12 +485,79 @@ function Workspace({
     setFraming(defaultFraming(camera));
   }
   const lock = (
-    <button className="lock" onClick={() => setLocked(true)}>
+    <button
+      className="lock"
+      onClick={() => {
+        setDrawer(false);
+        setSolo(false);
+        setLocked(true);
+      }}
+    >
       <LockKeyhole />
       Bloquear pantalla
     </button>
   );
-  const scale = position.zoom;
+  const adjustments = (
+    <TraceAdjustments
+      key={mode ?? (camera ? "libre" : "pantalla")}
+      framing={framing}
+      adjust={adjust}
+      setPosition={setPosition}
+      camera={camera}
+      anchored={!!mode}
+      expanded={expanded}
+      fixed={fixed}
+      setFixed={setFixed}
+      reset={reset}
+      expand={toggle}
+      lock={!expanded && lock}
+    />
+  );
+  const calibrationZoom = (
+    <div className="trace-fine calibration-zoom">
+      <ZoomChoices
+        camera
+        value={zoom}
+        disabled={fixed}
+        set={(zoom) => adjust({ zoom })}
+      />
+    </div>
+  );
+  const zoomNotice = camera && !locked && notice && (
+    <div role="status" className="zoom-notice">
+      {notice}
+    </div>
+  );
+  const framingNotice = !locked &&
+    !fixed &&
+    !unavailable &&
+    !calibrating &&
+    (undo || screen.notice) && (
+      <div
+        className="trace-notice"
+        role="status"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {undo ? (
+          <>
+            Encuadre restablecido
+            <button
+              onClick={() => {
+                setFraming(undo);
+                setUndo(undefined);
+              }}
+            >
+              Deshacer
+            </button>
+          </>
+        ) : (
+          <>
+            Se ha mantenido el tamaño
+            <button onClick={screen.refit}>Ajustar a la pantalla</button>
+          </>
+        )}
+      </div>
+    );
   const steps = (
     <TraceSteps
       source={source}
@@ -514,7 +571,31 @@ function Workspace({
         "trace-room" +
         (camera ? " camera-room" : "") +
         (locked ? " locked" : "") +
+        (minimal ? " minimal" : "") +
+        (drawer ? " drawer-open" : "") +
         (expanded ? " expanded" : "")
+      }
+      onClick={
+        minimal
+          ? (e) => {
+              if (
+                !(e.target as Element).closest(
+                  "button, dialog.record-preview, .camera-recorder",
+                )
+              )
+                setMinimal(false);
+            }
+          : undefined
+      }
+      onKeyDown={
+        minimal
+          ? (e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMinimal(false);
+              }
+            }
+          : undefined
       }
       ref={workspace}
       hidden={hidden}
@@ -594,12 +675,7 @@ function Workspace({
           const dy = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
           if (!dx && !dy) return;
           e.preventDefault();
-          setPosition(
-            transformReference(position, scale, centered, {
-              x: dx / 100,
-              y: dy / 100,
-            }),
-          );
+          setPosition(nudge(position, dx, dy));
         }}
       >
         {camera && (
@@ -621,6 +697,7 @@ function Workspace({
               className="primary"
               onClick={() => {
                 setLocked(false);
+                setMinimal(false);
                 retry();
               }}
             >
@@ -632,6 +709,9 @@ function Workspace({
           </div>
         ) : (
           <>
+            {camera && solo && !peek && !calibrating && (
+              <div className="drawing-paper" aria-hidden="true" />
+            )}
             {!calibrating && (
               <TraceArtwork
                 source={source}
@@ -641,17 +721,24 @@ function Workspace({
                 opacity={
                   peek
                     ? 0
-                    : surface.status === "holding"
-                      ? opacity * 0.72
-                      : opacity
+                    : solo
+                      ? 100
+                      : surface.status === "holding"
+                        ? opacity * 0.72
+                        : opacity
                 }
                 projection={plane?.style}
-                screen={screen.plane?.style}
+                screen={surface.free?.style ?? screen.plane?.style}
                 camera={camera}
               />
             )}
             {marking && !locked && <Corners surface={surface} />}
-            {camera && !locked && !calibrating && <Peek set={setPeek} />}
+            {camera && !locked && !calibrating && (
+              <div className="drawing-views">
+                <DrawingView solo={solo} toggle={() => setSolo(!solo)} />
+                <Peek set={setPeek} />
+              </div>
+            )}
             {grid && !camera && (
               <div className="trace-grid" aria-hidden="true" />
             )}
@@ -660,50 +747,25 @@ function Workspace({
         {camera && (
           <CameraRecorder
             recorder={recorder}
-            digital={digitalZoom > 1}
-            hidden={locked || !!unavailable}
-            start={() =>
-              recorder.start(video.current?.srcObject as MediaStream | null)
-            }
+            digital={digitalZoom > 1 && !minimal}
+            hidden={!!unavailable}
+            start={() => recorder.start(video.current)}
           />
         )}
-        {!locked &&
-          !fixed &&
-          !unavailable &&
-          !calibrating &&
-          (undo || screen.notice) && (
-            <div
-              className="trace-notice"
-              role="status"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              {undo ? (
-                <>
-                  Encuadre restablecido
-                  <button
-                    onClick={() => {
-                      setFraming(undo);
-                      setUndo(undefined);
-                    }}
-                  >
-                    Deshacer
-                  </button>
-                </>
-              ) : (
-                <>
-                  Se ha mantenido el tamaño
-                  <button onClick={screen.refit}>Ajustar a la pantalla</button>
-                </>
-              )}
-            </div>
-          )}
+        {!drawer && framingNotice}
       </div>
       {recorder.dialogs}
-      {(expanded || locked) && !unavailable && (
+      {!drawer && zoomNotice}
+      {minimal && hint && (
+        <div className="minimal-hint" role="status">
+          Toca el fondo para volver a ver los controles
+        </div>
+      )}
+      {(expanded || locked) && !minimal && !unavailable && (
         <div className="trace-compact">
           {steps}
-          {mode && <SurfaceStatus surface={surface} />}
-          {expanded && mode && (
+          {mode && !drawer && <SurfaceStatus surface={surface} />}
+          {expanded && mode && !drawer && (
             <CompactHelp surface={surface} locked={locked} />
           )}
         </div>
@@ -712,6 +774,29 @@ function Workspace({
         <>
           {expanded ? (
             <>
+              {drawer && !locked && (
+                <section
+                  id="trace-drawer"
+                  className="trace-drawer"
+                  aria-label="Ajustes de calco"
+                >
+                  {camera && (
+                    <SurfaceControls
+                      mode={mode}
+                      change={changeSurface}
+                      surface={surface}
+                      compact
+                      dismiss={() => {
+                        setSolo(false);
+                        setDrawer(false);
+                      }}
+                    />
+                  )}
+                  {calibrating ? calibrationZoom : adjustments}
+                  {zoomNotice}
+                  {framingNotice}
+                </section>
+              )}
               <div
                 className="trace-floating"
                 inert={locked}
@@ -723,6 +808,13 @@ function Workspace({
                 >
                   <Minimize />
                 </button>
+                <button
+                  aria-expanded={drawer}
+                  aria-controls="trace-drawer"
+                  onClick={() => setDrawer(!drawer)}
+                >
+                  <SlidersHorizontal /> Ajustes
+                </button>
                 {lock}
               </div>
             </>
@@ -730,108 +822,18 @@ function Workspace({
             <div className="trace-tools" inert={locked} aria-hidden={locked}>
               <TraceSteps source={source} setStep={setStep} compact={false} />
               {calibrating ? (
-                <Calibration surface={surface} />
-              ) : (
                 <>
-                  <div className="trace-sliders">
-                    <Range
-                      label="Opacidad"
-                      min={10}
-                      max={100}
-                      value={opacity}
-                      set={(opacity) => adjust({ opacity })}
-                    />
-                    {(!mode || adjusting) && (
-                      <>
-                        <Range
-                          label="Escala"
-                          min={50}
-                          max={200}
-                          value={Math.round(scale * 100)}
-                          disabled={fixed}
-                          set={(v) =>
-                            setPosition(transformReference(position, v / 100))
-                          }
-                        />
-                        <Range
-                          label="Girar"
-                          min={-180}
-                          max={180}
-                          value={angle}
-                          disabled={fixed}
-                          set={(angle) => adjust({ angle })}
-                        />
-                      </>
-                    )}
-                  </div>
-                  <div
-                    className={
-                      "trace-actions" + (mode ? " anchored-tools" : "")
-                    }
-                  >
-                    {mode && (
-                      <button
-                        aria-label="Ajustar encuadre"
-                        aria-expanded={adjusting}
-                        disabled={fixed}
-                        onClick={() => setAdjusting(!adjusting)}
-                      >
-                        <SlidersHorizontal />
-                        Ajustar
-                      </button>
-                    )}
-                    <button
-                      disabled={fixed}
-                      aria-pressed={flipped}
-                      onClick={() => adjust({ flipped: !flipped })}
-                    >
-                      <FlipHorizontal />
-                      Voltear
-                    </button>
-                    {camera ? (
-                      <button
-                        disabled={fixed}
-                        aria-label="Zoom de cámara"
-                        aria-pressed={zoom === 2}
-                        onClick={() => adjust({ zoom: zoom === 1 ? 2 : 1 })}
-                      >
-                        <b>{zoom}x</b>Zoom
-                      </button>
-                    ) : (
-                      <button
-                        aria-pressed={grid}
-                        onClick={() => adjust({ grid: !grid })}
-                      >
-                        <Grid3X3 />
-                        Cuadrícula
-                      </button>
-                    )}
-                    <button onClick={toggle}>
-                      <Maximize />
-                      Pantalla completa
-                    </button>
-                    <button disabled={fixed} onClick={reset}>
-                      <RotateCcw />
-                      Restablecer
-                    </button>
-                  </div>
-                  <div className="trace-locks">
-                    <button
-                      className="position-lock"
-                      aria-pressed={fixed}
-                      onClick={() => setFixed(!fixed)}
-                    >
-                      {fixed ? <LockKeyholeOpen /> : <Move />}
-                      {fixed ? "Ajustar posición" : "Bloquear posición"}
-                    </button>
-                    {lock}
-                  </div>
+                  <Calibration surface={surface} />
+                  {calibrationZoom}
                 </>
+              ) : (
+                adjustments
               )}
             </div>
           )}
-          {locked && (
+          {locked && !minimal && (
             <Unlock
+              minimize={camera ? () => setMinimal(true) : undefined}
               left={left}
               move={() => setLeft(!left)}
               unlock={() => setLocked(false)}

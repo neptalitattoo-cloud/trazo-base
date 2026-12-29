@@ -45,10 +45,18 @@ export function removePaper(data: Uint8ClampedArray) {
   }
 }
 
+export function nudge(position: Crop, dx: number, dy: number) {
+  return transformReference(position, position.zoom, centered, {
+    x: dx / 200,
+    y: dy / 200,
+  });
+}
+
 export function defaultFraming(camera: boolean) {
   return {
     position: centered,
     angle: 0,
+    tilt: 0,
     flipped: false,
     opacity: camera ? 55 : 100,
     zoom: 1,
@@ -88,7 +96,9 @@ export function loadProgress({ id, frames }: TraceSource): Progress | null {
       p.angle > 180 ||
       p.opacity < 10 ||
       p.opacity > 100 ||
-      ![1, 2].includes(p.zoom) ||
+      ![0.5, 1, 2].includes(p.zoom) ||
+      (p.tilt !== undefined &&
+        (!Number.isFinite(p.tilt) || Math.abs(p.tilt) > 45)) ||
       !Number.isInteger(p.step) ||
       p.step < 1 ||
       p.step > frames.length
@@ -97,6 +107,7 @@ export function loadProgress({ id, frames }: TraceSource): Progress | null {
     return {
       position: transformReference(p.position, p.position.zoom),
       angle: p.angle,
+      tilt: p.tilt ?? 0,
       opacity: p.opacity,
       zoom: p.zoom,
       flipped: p.flipped,

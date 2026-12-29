@@ -478,6 +478,7 @@ test("Graba solo los píxeles de la cámara y permite detener el vídeo con la p
     await expect(button(page, "Detener")).toBeVisible();
   }
   await scene(page, "ink");
+  await page.waitForTimeout(350);
   await button(page, "Pantalla completa").click();
   await expect(button(page, "Ir al paso 9")).toHaveCount(0);
   await button(page, "Paso siguiente").click();
@@ -946,7 +947,7 @@ test("El zoom óptico se aplica a la pista sin duplicarlo en la vista", async ({
   await page.evaluate(() => (document.body.dataset.hardware = "sí"));
   await fromStepFour(page);
   await button(page, "Dibujar con cámara").click();
-  await button(page, "Zoom de cámara").click();
+  await button(page, "2x").click();
   await expect(page.locator("body")).toHaveAttribute("data-zoom", "2");
   await expect(page.locator("video.live")).toHaveCSS(
     "transform",
@@ -954,9 +955,10 @@ test("El zoom óptico se aplica a la pista sin duplicarlo en la vista", async ({
   );
   await expect(dialog(page).getByText(/sin el zoom/)).toHaveCount(0);
   await button(page, "Bloquear posición").click();
-  await expect(button(page, "Zoom de cámara")).toBeDisabled();
+  await expect(button(page, "0,5x")).toBeDisabled();
+  await expect(button(page, "1x")).toBeDisabled();
   await button(page, "Ajustar posición").click();
-  await button(page, "Zoom de cámara").click();
+  await button(page, "1x").click();
   await expect(page.locator("body")).toHaveAttribute("data-zoom", "1");
 });
 
@@ -1053,7 +1055,7 @@ test("El vídeo se ve a través del blanco de la acuarela, conserva el color y a
   await image(page).evaluate((img: HTMLImageElement) => img.decode());
   await checkPixels(red, blue);
   await button(page, "Libre").click();
-  await button(page, "Zoom de cámara").click();
+  await button(page, "2x").click();
   await expect(dialog(page).getByText(/sin el zoom de pantalla/)).toBeVisible();
 
   await button(page, "Cambiar").click();
@@ -1082,4 +1084,54 @@ test("El vídeo se ve a través del blanco de la acuarela, conserva el color y a
     )
     .toBeGreaterThan(1);
   await checkPixels(red, [255, 255, 255]);
+});
+
+test("En pantalla completa se puede delimitar el papel, mover el dibujo en su plano y editar las esquinas", async ({
+  page,
+}) => {
+  await simulatedRecorder(page);
+  await fromStepFour(page);
+  await button(page, "Dibujar con cámara").click();
+  await button(page, "Pantalla completa").click();
+  const settings = button(page, "Ajustes");
+  await settings.click();
+  await button(page, "Hoja blanca").click();
+  await anchored(page);
+  await button(page, "Grabar").click();
+  await settings.click();
+  const status = (await dialog(page).locator(".surface-status").boundingBox())!;
+  const pill = (await dialog(page).locator(".record-pill").boundingBox())!;
+  expect(status.y).toBeGreaterThan(pill.y + pill.height);
+  const before = await matrix(page);
+  await button(page, "Mover abajo").click();
+  await expect(image(page)).toHaveAttribute("style", /translate\(0%, 0.5%\)/);
+  expect(await matrix(page)).toBe(before);
+  await button(page, "Bloquear posición").click();
+  await expect(button(page, "Mover arriba")).toBeDisabled();
+  await button(page, "Ajustar posición").click();
+  await scene(page, "blank");
+  await button(page, "Marcar área").click();
+  await expect(settings).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog(page).getByText("Toca 4 esquinas (0/4)")).toBeVisible();
+  const box = (await stage(page).boundingBox())!;
+  for (const [x, y] of [
+    [0.28, 0.31],
+    [0.72, 0.31],
+    [0.79, 0.71],
+    [0.21, 0.71],
+  ])
+    await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+  await button(page, "Fijar área").click();
+  await expect(plane(page)).toHaveClass(/projected/);
+  await settings.click();
+  await button(page, "Editar esquinas").click();
+  await expect(dialog(page).locator(".surface-corner")).toHaveCount(4);
+  await button(page, "Fijar área").click();
+  await settings.click();
+  await button(page, "Recalibrar").click();
+  await expect(dialog(page).getByText("Toca 4 esquinas (0/4)")).toBeVisible();
+  await settings.click();
+  await button(page, "Libre").click();
+  await expect(plane(page)).not.toHaveClass(/projected/);
+  await expect(button(page, "Salir de pantalla completa")).toBeVisible();
 });

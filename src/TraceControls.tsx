@@ -12,6 +12,9 @@ import {
   LockKeyholeOpen,
   ArrowLeftRight,
   Eye,
+  EyeOff,
+  Image as Drawing,
+  Camera,
 } from "lucide-react";
 import type { useSurface } from "./ar/useSurface";
 import type { SurfaceMode } from "./ar/surfaceTracker";
@@ -79,10 +82,14 @@ export function SurfaceControls({
   surface,
   mode,
   change,
+  compact,
+  dismiss,
 }: {
   surface: Surface;
   mode: SurfaceMode | null;
   change: (mode: SurfaceMode | null) => void;
+  compact?: boolean;
+  dismiss?: () => void;
 }) {
   return (
     <>
@@ -101,17 +108,22 @@ export function SurfaceControls({
           <button
             key={label}
             aria-pressed={mode === value}
-            onClick={() => change(value)}
+            onClick={() => {
+              change(value);
+              dismiss?.();
+            }}
           >
             {label}
           </button>
         ))}
       </div>
       {!mode ? (
-        <p className="trace-tip">
-          Apoya el teléfono sobre un vaso, libros o trípode para calcar sobre el
-          papel
-        </p>
+        !compact && (
+          <p className="trace-tip">
+            Apoya el teléfono sobre un vaso, libros o trípode para calcar sobre
+            el papel
+          </p>
+        )
       ) : (
         <div className="surface-actions">
           <SurfaceStatus surface={surface} />
@@ -119,12 +131,23 @@ export function SurfaceControls({
             <button onClick={surface.turnAround}>Girar 180°</button>
           )}
           {mode === "marks" && surface.plane && (
-            <button onClick={surface.editCorners} aria-label="Editar esquinas">
+            <button
+              onClick={() => {
+                surface.editCorners();
+                dismiss?.();
+              }}
+              aria-label="Editar esquinas"
+            >
               <PencilLine />
-              Editar
+              {compact ? "Editar esquinas" : "Editar"}
             </button>
           )}
-          <button onClick={surface.reset}>
+          <button
+            onClick={() => {
+              surface.reset();
+              dismiss?.();
+            }}
+          >
             <RotateCcw />
             Recalibrar
           </button>
@@ -350,10 +373,12 @@ export function Unlock({
   unlock,
   left,
   move,
+  minimize,
 }: {
   unlock: () => void;
   left: boolean;
   move: () => void;
+  minimize?: () => void;
 }) {
   const [holding, setHolding] = useState(false);
   const timer = useRef<number | undefined>(undefined);
@@ -401,7 +426,40 @@ export function Unlock({
       >
         <ArrowLeftRight />
       </button>
+      {minimize && (
+        <button
+          aria-label="Solo grabación"
+          title="Solo grabación"
+          aria-description="Toca el fondo para recuperar los controles."
+          onClick={minimize}
+        >
+          <EyeOff />
+        </button>
+      )}
     </div>
+  );
+}
+
+export function DrawingView({
+  solo,
+  toggle,
+}: {
+  solo: boolean;
+  toggle: () => void;
+}) {
+  return (
+    <button
+      className="solo-drawing"
+      aria-pressed={solo}
+      aria-label={solo ? "Volver a la cámara" : "Solo dibujo"}
+      title={solo ? "Volver a la cámara" : "Solo dibujo"}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      onClick={toggle}
+    >
+      {solo ? <Camera /> : <Drawing />}
+      <span>{solo ? "Ver cámara" : "Solo dibujo"}</span>
+    </button>
   );
 }
 
