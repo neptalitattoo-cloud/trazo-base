@@ -301,6 +301,24 @@ describe("Grabación ligera y pausas", () => {
     expect(recording.resume()).toBe(true);
     recording.dispose();
   });
+  it("libera el lienzo sin seguir pintando si el grabador solo acepta la cámara", () => {
+    const { video, frame, ctx, canvasTrack } = cameraCanvas();
+    class DirectRecorder extends Recorder {
+      constructor(stream: Stream, options: Recorder["options"]) {
+        if (stream.tracks?.[0] !== track) throw Error();
+        super(stream, options);
+      }
+    }
+    vi.stubGlobal("MediaRecorder", DirectRecorder);
+    const recording = recordCamera(camera, vi.fn(), video) as Recording;
+    expect(recording.canvas).toBe(false);
+    expect(Recorder.current.stream.tracks).toEqual([track]);
+    expect(canvasTrack.stop).toHaveBeenCalledOnce();
+    frame(100);
+    frame(200);
+    expect(ctx.drawImage).toHaveBeenCalledOnce();
+    recording.dispose();
+  });
   it("usa solo la pista de cámara si falla captureStream y no finge pausar la pista", () => {
     const { video, canvas } = cameraCanvas();
     canvas.captureStream.mockImplementation(() => {

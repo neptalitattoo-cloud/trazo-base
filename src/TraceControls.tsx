@@ -120,8 +120,8 @@ export function SurfaceControls({
       {!mode ? (
         !compact && (
           <p className="trace-tip">
-            Apoya el teléfono sobre un vaso, libros o trípode para calcar sobre
-            el papel
+            Apoya el móvil a 25–30 cm del papel para que no enfoque tu mano.
+            Cuando veas bien el dibujo, toca «Bloquear posición».
           </p>
         )
       ) : (

@@ -1,5 +1,12 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 import type { Size } from "../crop";
+import { CameraStabilizer, type CameraShift } from "./cameraShift";
 import {
   grayscale,
   orderCorners,
@@ -34,10 +41,16 @@ export function useSurface(
   zoom: number,
   opticalZoom: number,
   tilt: number,
+  stabilize: boolean,
 ) {
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   const [view, setView] = useState<View>();
+  const [offset, setOffset] = useState<{
+    shift: CameraShift;
+    frame: Size;
+    video: Size;
+  }>();
   const [failure, setFailure] = useState(false);
   const [retry, setRetry] = useState(0);
   const [editing, setEditing] = useState<Point[] | null>(null);
@@ -87,17 +100,21 @@ export function useSurface(
   useLayoutEffect(() => {
     const player = video.current;
     setView(undefined);
+    setOffset(undefined);
     setFailure(false);
     edit(null);
-    if (!player || !mode) return;
+    if (!player || (!mode && !stabilize)) return;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) {
       setFailure(true);
       return;
     }
-    const session: SurfaceTracker = new WebSurfaceTracker(mode);
+    const session = mode ? new WebSurfaceTracker(mode) : null;
     tracker.current = session;
+    let stabilizer: CameraStabilizer;
+    let previous: CameraShift | undefined;
+    let feed = player.srcObject;
     let request = 0,
       last = -Infinity;
     let source: Size = { width: 0, height: 0 };
@@ -113,11 +130,23 @@ export function useSurface(
       last = now;
       try {
         const { videoWidth: width, videoHeight: height } = player;
-        if (width !== source.width || height !== source.height) {
+        if (
+          width !== source.width ||
+          height !== source.height ||
+          feed !== player.srcObject
+        ) {
           source = { width, height };
-          const ratio = Math.min(1, 416 / Math.max(width, height));
+          feed = player.srcObject;
+          const ratio = Math.min(
+            1,
+            (session ? 416 : 208) / Math.max(width, height),
+          );
           canvas.width = Math.round(width * ratio);
           canvas.height = Math.round(height * ratio);
+          if (!session) {
+            stabilizer = new CameraStabilizer();
+            previous = undefined;
+          }
           // Un giro del teléfono puede cambiar las dimensiones del vídeo.
           // Conserva la referencia y la proporción del plano para relocalizar.
           edit(null);
@@ -126,6 +155,18 @@ export function useSurface(
         const frame = grayscale(
           ctx.getImageData(0, 0, canvas.width, canvas.height),
         );
+        if (!session) {
+          const shift = stabilizer.update(frame);
+          if (shift !== previous) {
+            previous = shift;
+            setOffset({
+              shift,
+              frame: { width: frame.width, height: frame.height },
+              video: source,
+            });
+          }
+          return;
+        }
         lastFrame.current = frame;
         if (manual.current !== null) return;
         const pose = session.update(frame);
@@ -160,7 +201,7 @@ export function useSurface(
       lastFrame.current = null;
       tracker.current = null;
     };
-  }, [mode, video, retry]);
+  }, [mode, video, retry, stabilize]);
 
   const mapping =
     view && size.width && size.height
@@ -218,9 +259,27 @@ export function useSurface(
     !mode && tilt && size.width && size.height
       ? tiltedPlane(size, tilt, focal)
       : null;
+  let freeStyle: CSSProperties | undefined = free?.style;
+  if (stabilize && offset && size.width && size.height) {
+    // El origen CSS del plano está arriba a la izquierda. La corrección
+    // precede a la perspectiva, sin tocar los ajustes que guarda el usuario.
+    const { frame, video, shift } = offset;
+    const { x, y } = cameraMapping(frame, video, size, zoom).toStage({
+      x: frame.width / 2 + shift.x,
+      y: frame.height / 2 + shift.y,
+    });
+    const dx = x - (size.width * shift.scale) / 2;
+    const dy = y - (size.height * shift.scale) / 2;
+    const correction = `translate(${dx}px, ${dy}px) scale(${shift.scale})`;
+    freeStyle = {
+      ...freeStyle,
+      transform: correction + " " + (freeStyle?.transform ?? ""),
+    };
+  }
   return {
     stage,
     free,
+    freeStyle,
     plane,
     marking,
     recovering,

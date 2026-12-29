@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
 // Se observa el lienzo que se entrega al codificador sin incorporarlo al DOM.
 async function cameraRig(
   page: Page,
-  kind: "unified" | "dual" | "none" | "raw",
+  kind: "unified" | "dual" | "none" | "raw" | "triple" | "virtual" | "refused",
 ) {
   await page.evaluate((kind) => {
     const data = document.body.dataset;
@@ -31,12 +31,21 @@ async function cameraRig(
         deviceId: "amplia",
       },
     ];
+    const virtual = ["triple", "virtual", "refused"].includes(kind);
+    if (virtual) {
+      if (kind === "virtual") cameras.pop();
+      cameras.push({
+        kind: "videoinput",
+        label: "Back Triple Camera",
+        deviceId: "triple",
+      });
+    }
     let camera: MediaStreamTrack | undefined;
     Object.defineProperty(navigator, "mediaDevices", {
       value: {
         enumerateDevices: async () => {
           if (!camera) throw Error("Falta el permiso");
-          return kind === "dual" || kind === "raw"
+          return virtual || kind === "dual" || kind === "raw"
             ? cameras
             : cameras.slice(0, 1);
         },
@@ -47,7 +56,12 @@ async function cameraRig(
         }) => {
           if (camera && camera.readyState !== "ended")
             throw Error("Dos cámaras a la vez");
-          const deviceId = video.deviceId?.exact ?? "normal";
+          const deviceId =
+            video.deviceId?.exact ?? (virtual ? "triple" : "normal");
+          if (deviceId === "normal" && kind === "refused") {
+            data.refused = String(Number(data.refused ?? 0) + 1);
+            throw Error("No disponible");
+          }
           const canvas = document.createElement("canvas");
           canvas.width = 1080;
           canvas.height = 1920;
@@ -56,15 +70,32 @@ async function cameraRig(
           const track =
             stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
           camera = track;
-          let zoom = 1;
+          let zoom = 1,
+            focusMode = "continuous";
           Object.defineProperties(track, {
-            getSettings: { value: () => ({ zoom, deviceId }) },
+            getSettings: {
+              value: () => ({ zoom, deviceId, focusMode, focusDistance: 3 }),
+            },
             getCapabilities: {
               value: () =>
-                kind === "unified" ? { zoom: { min: 0.5, max: 3 } } : {},
+                kind === "unified" || deviceId === "triple"
+                  ? { zoom: { min: 0.5, max: 3 } }
+                  : virtual && deviceId === "normal"
+                    ? {
+                        zoom: { min: 1, max: 2 },
+                        focusMode: ["manual", "continuous"],
+                        focusDistance: { min: 0, max: 10 },
+                      }
+                    : {},
             },
             applyConstraints: {
-              value: async ({ advanced }: { advanced: { zoom: number }[] }) => {
+              value: async ({
+                advanced,
+              }: {
+                advanced: { zoom: number; focusMode?: string }[];
+              }) => {
+                if (advanced[0].focusMode)
+                  data.focus = focusMode = advanced[0].focusMode;
                 zoom = advanced[0].zoom;
                 data.zoom = String(zoom);
               },
@@ -293,6 +324,50 @@ test("La cámara unificada usa 0,5x y 2x sin cambiar de pista ni aplicar zoom do
     );
   }
   await expect(page.locator("body")).toHaveAttribute("data-opens", "1");
+});
+
+for (const kind of ["triple", "virtual"] as const) {
+  test(`Usa la cámara principal y vuelve a ella al dejar 0,5x (${kind})`, async ({
+    page,
+  }) => {
+    await cameraRig(page, kind);
+    const body = page.locator("body");
+    await expect(body).toHaveAttribute("data-lens", "normal");
+    await expect(body).toHaveAttribute("data-opens", "2");
+    await button(page, "2x").click();
+    await expect(body).toHaveAttribute("data-zoom", "2");
+    await button(page, "Bloquear posición").click();
+    await expect(body).toHaveAttribute("data-focus", "manual");
+    await expect(body).toHaveAttribute("data-zoom", "2");
+    await button(page, "Ajustar posición").click();
+    await expect(body).toHaveAttribute("data-focus", "continuous");
+    await button(page, "Grabar").click();
+    await expect(body).toHaveAttribute("data-track", "lienzo");
+    await button(page, "0,5x").click();
+    await expect(body).toHaveAttribute(
+      "data-lens",
+      kind === "triple" ? "amplia" : "triple",
+    );
+    if (kind === "virtual")
+      await expect(body).toHaveAttribute("data-zoom", "0.5");
+    await button(page, "1x").click();
+    await expect(body).toHaveAttribute("data-lens", "normal");
+    await expect(body).toHaveAttribute("data-opens", "4");
+    await expect(body).toHaveAttribute("data-recorders", "1");
+    await expect(button(page, "Detener")).toBeVisible();
+  });
+}
+
+test("Si falla el cambio a la principal, recupera el vídeo sin repetir la petición", async ({
+  page,
+}) => {
+  await cameraRig(page, "refused");
+  const body = page.locator("body");
+  await expect(body).toHaveAttribute("data-lens", "triple");
+  await button(page, "2x").click();
+  await expect(body).toHaveAttribute("data-zoom", "2");
+  await expect(body).toHaveAttribute("data-refused", "1");
+  await expect(body).toHaveAttribute("data-opens", "2");
 });
 
 test("Sin captura de lienzo conserva la pista original y evita cambiarla durante la grabación", async ({

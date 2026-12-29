@@ -25,6 +25,7 @@ import {
   consistentMotion,
   trackPatches,
 } from "../src/ar/patches";
+import { blur } from "../src/ar/features";
 import { WebSurfaceTracker } from "../src/ar/surfaceTracker";
 import { projectPlane } from "../src/ar/projection";
 import { selectTraceStep } from "../src/tracing";
@@ -284,6 +285,51 @@ describe("Marcas y seguimiento por correlación normalizada", () => {
       close(tracker.update(frame).quad, moved, 1);
     },
   );
+});
+
+describe("Enfoque y oclusión durante el calco", () => {
+  it.each(["marks", "paper"] as const)(
+    "retiene exactamente la última posición durante el desenfoque en %s",
+    (mode) => {
+      const tracker = new WebSurfaceTracker(mode);
+      const render = mode === "paper" ? paper : marks;
+      const start = tracker.anchor(render(skew), skew);
+      const shifted = shift(skew, 3, -2);
+      let blurred = render(shifted);
+      for (let i = 0; i < 8; i++) blurred = blur(blurred);
+      for (let i = 0; i < 7; i++) {
+        const result = tracker.update(blurred);
+        expect(result.status).toBe("holding");
+        expect(result.quad).toBe(start.quad);
+      }
+      const sharp = render(shifted);
+      for (let i = 0; i < 5; i++) tracker.update(sharp);
+      close(tracker.update(sharp).quad, shifted, 1.5);
+    },
+  );
+  it.each(["marks", "paper"] as const)(
+    "una esquina tapada y un pequeño error persistente no desplazan %s",
+    (mode) => {
+      const tracker = new WebSurfaceTracker(mode);
+      const render = mode === "paper" ? paper : marks;
+      const start = tracker.anchor(render(skew), skew);
+      const covered = render(shift(skew, 2, -1));
+      for (let y = 0; y < 77; y++)
+        covered.data.fill(124, y * 320, y * 320 + 94);
+      for (let i = 0; i < 16; i++)
+        expect(tracker.update(covered).quad).toBe(start.quad);
+      const moved = shift(skew, 8, 2);
+      for (let i = 0; i < 5; i++) tracker.update(render(moved));
+      close(tracker.update(render(moved)).quad, moved, 1.5);
+    },
+  );
+  it("dos marcas solas no bastan para cambiar el encuadre", () => {
+    const tracker = new WebSurfaceTracker("marks");
+    const start = tracker.anchor(marks(skew), skew);
+    const partial = marks(shift(skew, 6, -3).slice(0, 2));
+    for (let i = 0; i < 10; i++)
+      expect(tracker.update(partial).quad).toBe(start.quad);
+  });
 });
 
 describe("Calco por pasos", () => {

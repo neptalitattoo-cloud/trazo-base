@@ -81,14 +81,20 @@ function evidence(ref: Reference, frame: GrayFrame, q: Quad) {
     if (score > 0.68) detail++;
   }
   if (visible >= 5 && detail < Math.max(2, visible * 0.2)) return null;
+  let weak = visible >= 6 && detail < visible * 0.45;
   if (ref.edges.length) {
     const edges = correspondences(frame, ref.edges, h, 1);
     if (edges.length < 9) return null;
+    weak ||= edges.length < ref.edges.length * 0.65;
     quality += edges.length * 0.03;
   }
   if (ref.marked && corners < 2) return null;
   if (!ref.marked && detail < 4) return null;
-  return { q, corners, detail, quality: quality + detail * 0.6 };
+  // Una pareja de marcas se puede alinear incluso con una mano encima.
+  // Exige apoyo independiente para desplazar una proyección ya estable.
+  const partial = ref.marked && corners < 4;
+  weak ||= ref.marked && corners < 3 && detail < 5;
+  return { q, corners, detail, weak, partial, quality: quality + detail * 0.6 };
 }
 
 function identify(
@@ -112,7 +118,7 @@ function identify(
   if (!options.length) return null;
   const [best, other] = options;
   if (!other || best.quality > other.quality + 0.45)
-    return { q: best.q, ambiguous: false };
+    return { ...best, ambiguous: false };
 
   // Sólo comparamos las orientaciones empatadas que superaron las mismas
   // pruebas de apariencia. Una detección geométrica por sí sola no basta.
@@ -120,7 +126,8 @@ function identify(
   if (!prior) return null;
   const tied = options.filter((o) => best.quality - o.quality <= 0.45);
   const ranked = tied
-    .map(({ q, corners, detail }) => {
+    .map((option) => {
+      const { q } = option;
       let alignment = 0,
         min = 1;
       q.forEach((p, i) => {
@@ -133,18 +140,18 @@ function identify(
         alignment += cos;
         min = Math.min(min, cos);
       });
-      return { q, corners, detail, alignment, min };
+      return { ...option, alignment, min };
     })
     .sort((a, b) => b.alignment - a.alignment);
   const nearest = ranked[0];
-  if (last && nearest.min > 0.88) return { q: nearest.q, ambiguous: true };
+  if (last && nearest.min > 0.88) return { ...nearest, ambiguous: true };
   if (
     !remembered ||
     ref.context.length ||
     ranked.some((o) => o.corners !== 4 || o.detail)
   )
     return null;
-  return { q: nearest.q, ambiguous: true, fallback: true };
+  return { ...nearest, ambiguous: true, fallback: true };
 }
 
 export function relocalize(
@@ -155,21 +162,23 @@ export function relocalize(
   remembered: Quad | null,
 ) {
   const match = detected && identify(ref, frame, detected, last, remembered);
-  if (match && !match.fallback) return match;
+  if (match && !("fallback" in match)) return match;
   // Antes de recurrir al recuerdo, intenta recuperar la pose con textura.
-  const q = fromTexture(ref, frame, last);
-  return q ? { q, ambiguous: false } : match;
+  const texture = fromTexture(ref, frame, last);
+  return texture ? { ...texture, ambiguous: false } : match;
 }
 
 function fromTexture(ref: Reference, frame: GrayFrame, last: Quad | null) {
   if (last) {
     const h = computeHomography(ref.quad, last);
     const local = trackPatches(frame, ref.corners, last, last, 10);
-    if (local && evidence(ref, frame, local)) return local;
+    const check = local && evidence(ref, frame, local);
+    if (check) return check;
     if (ref.context.length >= 6) {
       const pairs = correspondences(frame, ref.context, h, 8);
       const q = register(ref.quad, pairs, 2.5);
-      if (q && evidence(ref, frame, q)) return q;
+      const context = q && evidence(ref, frame, q);
+      if (context) return context;
     }
   }
   if (ref.keys.length < 6) return null;
@@ -185,7 +194,7 @@ function fromTexture(ref: Reference, frame: GrayFrame, last: Quad | null) {
   for (const q of [fine, coarse]) {
     if (!q) continue;
     const check = evidence(ref, frame, q);
-    if (check && (check.detail >= 4 || check.corners >= 3)) return q;
+    if (check && (check.detail >= 4 || check.corners >= 3)) return check;
   }
   return null;
 }

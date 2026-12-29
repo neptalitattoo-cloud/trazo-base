@@ -8,6 +8,8 @@ import {
 import {
   findLenses,
   lensType,
+  lockFocus,
+  preferredLens,
   nativeZoom,
   supportsWideZoom,
   wideUnavailable,
@@ -61,11 +63,15 @@ export function cameraError(error: unknown) {
   }
 }
 
-type CameraSession = { select: (zoom: number) => void };
+type CameraSession = {
+  select: (zoom: number) => void;
+  focus: (fixed: boolean) => void;
+};
 
 export function useTracingDevices(
   camera: boolean,
   zoom: number,
+  fixed: boolean,
   interrupt: () => void,
   canSwitchLens: () => boolean,
   restoreZoom: (value: number) => void,
@@ -79,6 +85,7 @@ export function useTracingDevices(
   const visible = useVisible(interrupt);
   const restore = useEffectEvent(restoreZoom);
   useEffect(() => session?.select(zoom), [session, zoom]);
+  useEffect(() => session?.focus(fixed), [session, fixed]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(""), 5000);
@@ -114,8 +121,12 @@ export function useTracingDevices(
     let active = true;
     let stream: MediaStream | undefined;
     let track: MediaStreamTrack | undefined;
-    let mainId: string | undefined;
-    let dedicated = false;
+    let devices: MediaDeviceInfo[] = [];
+    let deviceId: string | undefined;
+    let unlock: Awaited<ReturnType<typeof lockFocus>>;
+    const currentLens = () =>
+      lensType(track?.label ?? "") ??
+      lensType(devices.find((d) => d.deviceId === deviceId)?.label ?? "");
     let selected = 1;
     let generation = 0;
     let queue = Promise.resolve();
@@ -127,6 +138,8 @@ export function useTracingDevices(
       });
       stream = undefined;
       track = undefined;
+      deviceId = undefined;
+      unlock = undefined;
       player.srcObject = null;
     };
     function failed(error: unknown) {
@@ -155,11 +168,12 @@ export function useTracingDevices(
       const videos = feed.getVideoTracks?.();
       track = videos?.[0];
       if (videos && (!track || track.readyState === "ended")) throw Error();
-      dedicated = lensType(track?.label ?? "") === "wide";
-      player!.srcObject = feed;
-      await player!.play();
-      if (!active) return;
-      player!.addEventListener("error", failed);
+      deviceId = id;
+      try {
+        deviceId = track?.getSettings?.()?.deviceId || id;
+      } catch {
+        // Si falta getSettings se conserva el identificador solicitado.
+      }
       feed.getTracks().forEach((t) => t.addEventListener("ended", failed));
     }
 
@@ -167,7 +181,6 @@ export function useTracingDevices(
       await open();
       if (!active) return;
       // Tras el permiso aparecen las etiquetas y los identificadores locales.
-      let devices: MediaDeviceInfo[] = [];
       try {
         devices = await navigator.mediaDevices.enumerateDevices();
       } catch {
@@ -175,63 +188,81 @@ export function useTracingDevices(
       }
       if (!active) return;
       const lenses = findLenses(devices);
-      const currentId = () => {
-        try {
-          return track?.getSettings?.()?.deviceId;
-        } catch {
-          return undefined;
+      const initial = currentLens();
+      const mainId =
+        preferredLens(lenses, initial, 1) ??
+        (initial === "wide" ? undefined : deviceId);
+      if (initial === "wide") selected = 0.5;
+      const rejected = new Set<string>();
+      async function openMain() {
+        if (mainId && !rejected.has(mainId)) {
+          try {
+            await open(mainId);
+            if (deviceId !== mainId || currentLens() === "virtual")
+              rejected.add(mainId);
+            return;
+          } catch {
+            rejected.add(mainId);
+            if (!active) return;
+          }
         }
-      };
-      const initialId = currentId();
-      dedicated ||= !!initialId && initialId === lenses.wide;
-      mainId = dedicated ? lenses.main : initialId;
-      if (dedicated) selected = 0.5;
+        await open();
+      }
       async function select(target: number, version: number) {
         if (!active || version !== generation) return;
         let optical = 1;
         let message = "";
         const wide = target === 0.5;
-        if (wide && !dedicated && track && supportsWideZoom(track)) {
+        const current = currentLens();
+        const candidate = preferredLens(lenses, current, target);
+        const change =
+          candidate && candidate !== deviceId && !rejected.has(candidate);
+        // En 0,5x preferimos la ultra gran angular dedicada. Sin ella,
+        // acepta el zoom unificado solo si la pista confirma el resultado.
+        if (
+          wide &&
+          current !== "wide" &&
+          track &&
+          supportsWideZoom(track) &&
+          (!lenses.wide || !canSwitchLens())
+        ) {
           optical = await nativeZoom(track, 0.5);
         }
         if (!active) return;
-        const candidate = lenses.wide ?? lenses.virtual;
-        const needWide = wide && !dedicated && optical > 0.6;
-        const change = needWide
-          ? candidate && candidate !== currentId()
-          : !wide && dedicated;
-        if (change && !canSwitchLens()) {
+        const switchWide = wide && change && optical > 0.6;
+        const switchMain = !wide && (change || current === "wide");
+        if ((switchWide || switchMain) && !canSwitchLens()) {
           setNotice(
             "Detén la grabación antes de cambiar de cámara en este navegador.",
           );
           restore(selected);
           return;
         }
-        if (needWide && change) {
+        if (switchWide) {
           try {
             await open(candidate);
             if (!active) return;
-            // Una cámara triple es solo una candidata. Hay que comprobar
-            // que su pista permite abrir el campo antes de indicar 0,5x.
-            const actual = currentId();
-            dedicated =
-              candidate === lenses.wide && (!actual || actual === candidate);
-            if (!dedicated && track && supportsWideZoom(track))
+            if (currentLens() !== "wide" && track && supportsWideZoom(track))
               optical = await nativeZoom(track, 0.5);
           } catch {
-            dedicated = false;
+            if (!active) return;
           }
           if (!active) return;
-          if (!dedicated && optical > 0.6) await open(mainId);
-        } else if (!wide && dedicated) {
-          try {
-            await open(mainId);
-          } catch {
-            if (!active) return;
-            await open();
-          }
+          if (!stream || (currentLens() !== "wide" && optical > 0.6))
+            await openMain();
+        } else if (switchMain) {
+          await openMain();
         }
-        if (!active) return;
+        if (!active || !stream) return;
+        // La primera pista concede el permiso. Muestra solo la elegida
+        // para que ni el visor ni el grabador arranquen en la virtual.
+        if (player!.srcObject !== stream) {
+          player!.srcObject = stream;
+          await player!.play();
+          if (!active) return;
+          player!.addEventListener("error", failed);
+        }
+        const dedicated = currentLens() === "wide";
         if (dedicated) {
           optical = 0.5;
           if (!wide) {
@@ -257,6 +288,16 @@ export function useTracingDevices(
         }
       }
       setSession({
+        focus(fixed) {
+          queue = queue.then(async () => {
+            if (!active || !track) return;
+            if (fixed) unlock = await lockFocus(track);
+            else {
+              await unlock?.();
+              unlock = undefined;
+            }
+          });
+        },
         select(target) {
           const version = ++generation;
           queue = queue.then(() => select(target, version)).catch(failed);

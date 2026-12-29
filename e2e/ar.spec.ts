@@ -147,13 +147,13 @@ test("Estudio distingue las nueve capas de una plantilla y una foto suelta", asy
   await width(page);
 });
 
-type Scene = "paper" | "marks" | "blank" | "covered" | "ink" | "plain";
+type Scene = "paper" | "marks" | "blank" | "covered" | "ink" | "plain" | "desk";
 async function syntheticCamera(page: Page) {
   await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 400;
     canvas.height = 360;
-    const c = canvas.getContext("2d")!;
+    const c = canvas.getContext("2d", { willReadFrequently: true })!;
     function draw() {
       const scene = document.body.dataset.scene ?? "paper";
       const dx = Number(document.body.dataset.dx ?? 0);
@@ -172,6 +172,22 @@ async function syntheticCamera(page: Page) {
         [200 + w + dx, h * 0.82],
         [200 - w * 0.8 + dx, h * 0.9],
       ];
+      if (scene === "desk") {
+        // Detalles dispersos del borde superior que se desplazan con la cámara.
+        let seed = 7543;
+        const random = () =>
+          (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+        for (let i = 0; i < 120; i++) {
+          c.fillStyle = i % 2 ? "#efe1b1" : "#101627";
+          c.fillRect(
+            Math.floor(12 + random() * 352) + dx,
+            Math.floor(10 + random() * 102),
+            4 + random() * 16,
+            5 + random() * 12,
+          );
+        }
+        return;
+      }
       if (scene === "plain") {
         c.fillStyle = "#ffffff";
         c.fillRect(64 + dx, 90, 272, 180);
@@ -212,9 +228,8 @@ async function syntheticCamera(page: Page) {
       value: {
         getUserMedia: async () => {
           draw();
-          const feed = canvas.captureStream(0);
-          const track =
-            feed.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+          const feed = canvas.captureStream(12);
+          const track = feed.getVideoTracks()[0];
           if (document.body.dataset.hardware) {
             let zoom = 1;
             Object.defineProperties(track, {
@@ -232,21 +247,24 @@ async function syntheticCamera(page: Page) {
               },
             });
           }
-          // Entrega los fotogramas explícitamente a 20 fps, sin competir con
-          // el reloj de animación del analizador. En WebKit un cambio de escena
-          // podía quedarse en el canvas sin llegar al vídeo de captureStream.
-          function paint() {
+          // Publica la escena completa en un solo paso. Así el lienzo no
+          // depende de que WebKit vacíe la cola de dibujo entre capturas.
+          let pixels: ImageData;
+          function publish() {
+            draw();
+            pixels = c.getImageData(0, 0, canvas.width, canvas.height);
+            c.putImageData(pixels, 0, 0);
+          }
+          document.addEventListener("cambiarEscena", publish);
+          publish();
+          const timer = window.setInterval(() => {
             if (track.readyState === "ended") {
               clearInterval(timer);
-              document.removeEventListener("cambiarEscena", paint);
-              return;
+              document.removeEventListener("cambiarEscena", publish);
+            } else {
+              c.putImageData(pixels, 0, 0);
             }
-            draw();
-            track.requestFrame();
-          }
-          const timer = window.setInterval(paint, 50);
-          document.addEventListener("cambiarEscena", paint);
-          paint();
+          }, 85);
           return feed;
         },
       },
@@ -607,11 +625,11 @@ test("Graba solo los píxeles de la cámara y permite detener el vídeo con la p
   await expect(preview).toHaveCount(0);
 });
 
-async function simulatedRecorder(page: Page) {
+async function simulatedRecorder(page: Page, canvas = false) {
   await syntheticCamera(page);
-  await page.evaluate(() => {
-    // Permite verificar también el ciclo de vida en WebKit sin codificador.
-    // La prueba anterior decodifica el archivo del MediaRecorder real.
+  await page.evaluate((canvas) => {
+    // El constructor comprueba la pista y fuerza la alternativa directa
+    // cuando no se quiere simular un codificador de lienzo.
     const data = document.body.dataset;
     class Recorder {
       static isTypeSupported(type: string) {
@@ -625,7 +643,7 @@ async function simulatedRecorder(page: Page) {
         const camera = video.srcObject as MediaStream;
         if (
           stream.getTracks().length !== 1 ||
-          stream.getVideoTracks()[0] !== camera.getVideoTracks()[0]
+          (stream.getVideoTracks()[0] === camera.getVideoTracks()[0]) === canvas
         )
           throw Error("Pista incorrecta");
       }
@@ -646,7 +664,7 @@ async function simulatedRecorder(page: Page) {
     }
     Object.defineProperty(window, "MediaRecorder", { value: Recorder });
     Object.defineProperty(navigator, "canShare", { value: () => false });
-  });
+  }, canvas);
 }
 
 test("El grabador simulado comparte la pista de cámara y se limpia al cerrar el estudio", async ({
@@ -1134,4 +1152,48 @@ test("En pantalla completa se puede delimitar el papel, mover el dibujo en su pl
   await button(page, "Libre").click();
   await expect(plane(page)).not.toHaveClass(/projected/);
   await expect(button(page, "Salir de pantalla completa")).toBeVisible();
+});
+
+test("Libre compensa la cámara al bloquear la posición sin mover los ajustes ni interrumpir el vídeo", async ({
+  page,
+}) => {
+  await simulatedRecorder(page, true);
+  await scene(page, "desk");
+  await fromStepFour(page);
+  await button(page, "Dibujar con cámara").click();
+  await button(page, "2x").click();
+  await expect(page.locator("video.live")).toHaveCSS(
+    "transform",
+    "matrix(2, 0, 0, 2, 0, 0)",
+  );
+  await button(page, "Bloquear posición").click();
+  await expect(plane(page)).toHaveAttribute("style", /scale\(1\)/);
+  const original = await image(page).getAttribute("style");
+  const box = (await stage(page).boundingBox())!;
+  const shift = () =>
+    plane(page).evaluate((node) => {
+      const m = new DOMMatrix(getComputedStyle(node).transform);
+      const center = node.clientWidth / 2;
+      return m.m41 + (m.a - 1) * center;
+    });
+  const expected = 12 * 2 * Math.max(box.width / 400, box.height / 360);
+  await button(page, "Grabar").click();
+  await expect(button(page, "Detener")).toBeVisible();
+  await scene(page, "desk", 12);
+  await expect
+    .poll(async () => Math.abs((await shift()) - expected))
+    .toBeLessThan(expected * 0.15);
+  await button(page, "Paso siguiente").click();
+  await expect(image(page)).toHaveAttribute("style", original!);
+  await scene(page, "desk");
+  await expect
+    .poll(async () => Math.abs(await shift()))
+    .toBeLessThan(expected * 0.15);
+  await button(page, "Ajustar posición").click();
+  await expect.poll(() => matrix(page)).toBe("");
+  await button(page, "Marcar área").click();
+  await scene(page, "marks");
+  await anchored(page);
+  await expect(button(page, "Detener")).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-starts", "1");
 });

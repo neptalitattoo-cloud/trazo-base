@@ -412,6 +412,7 @@ function Workspace({
     useTracingDevices(
       camera,
       zoom,
+      fixed,
       recorder.stop,
       recorder.canSwitchLens,
       (zoom) => adjust({ zoom }),
@@ -426,6 +427,7 @@ function Workspace({
     digitalZoom,
     opticalZoom,
     camera ? tilt : 0,
+    camera && !unavailable && !mode && fixed,
   );
   const { plane, marking } = surface;
   const screen = useScreenPlane(surface.stage, !camera);
@@ -728,7 +730,7 @@ function Workspace({
                         : opacity
                 }
                 projection={plane?.style}
-                screen={surface.free?.style ?? screen.plane?.style}
+                screen={surface.freeStyle ?? screen.plane?.style}
                 camera={camera}
               />
             )}

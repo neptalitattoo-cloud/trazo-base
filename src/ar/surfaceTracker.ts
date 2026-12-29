@@ -55,6 +55,19 @@ function opposite(q: Quad): Quad {
   return [q[2], q[3], q[0], q[1]];
 }
 
+// Energía del laplaciano tras el filtrado de ruido. La comparamos con
+// la última vista fiable en vez de imponer un umbral de luz absoluto.
+function sharpness({ data, width: w, height: h }: GrayFrame) {
+  let energy = 0;
+  for (let y = 1; y < h - 1; y += 2)
+    for (let i = y * w + 1; i < (y + 1) * w - 1; i += 2) {
+      const laplacian =
+        4 * data[i] - data[i - 1] - data[i + 1] - data[i - w] - data[i + w];
+      energy += laplacian * laplacian;
+    }
+  return energy / (w * h);
+}
+
 export class WebSurfaceTracker implements SurfaceTracker {
   private pose: Quad | null = null;
   private raw: Quad | null = null;
@@ -64,6 +77,7 @@ export class WebSurfaceTracker implements SurfaceTracker {
   private remembered: Quad | null = null;
   private seenAt = 0;
   private reliable: GrayFrame | null = null;
+  private sharp = 0;
   private uncertain = false;
 
   constructor(private mode: SurfaceMode) {}
@@ -73,6 +87,7 @@ export class WebSurfaceTracker implements SurfaceTracker {
     this.reference = this.reliable = this.remembered = null;
     this.uncertain = false;
     this.lost = 0;
+    this.sharp = 0;
   }
 
   // Tras un cambio óptico los píxeles anteriores ya no identifican la
@@ -84,6 +99,7 @@ export class WebSurfaceTracker implements SurfaceTracker {
     }
     this.raw = this.pose = this.pending = null;
     this.reliable = null;
+    this.sharp = 0;
     this.uncertain = false;
     return true;
   }
@@ -92,6 +108,7 @@ export class WebSurfaceTracker implements SurfaceTracker {
     this.reset();
     if (!validQuad(q, 100)) return { status: "searching", quad: null };
     this.reliable = blur(frame);
+    this.sharp = sharpness(this.reliable);
     this.reference = captureReference(this.reliable, q, this.mode === "paper");
     this.pose = this.raw = q.map(({ x, y }) => ({ x, y })) as Quad;
     this.remembered = this.raw;
@@ -110,12 +127,14 @@ export class WebSurfaceTracker implements SurfaceTracker {
     return this.pose;
   }
 
-  private hold(frame: GrayFrame, age: number): SurfacePose {
+  private hold(frame: GrayFrame, age: number, blurred = false): SurfacePose {
     if (
       this.pose &&
       ++this.lost <= 12 &&
       age < 850 &&
-      (this.lost <= 3 || (this.reliable && stillScene(this.reliable, frame)))
+      (this.lost <= 3 ||
+        blurred ||
+        (this.reliable && stillScene(this.reliable, frame)))
     )
       return { status: "holding", quad: this.pose };
     this.raw = this.pose = null;
@@ -139,7 +158,24 @@ export class WebSurfaceTracker implements SurfaceTracker {
     const jump = Math.max(frame.width, frame.height) * 0.09;
     const pending = this.pending;
     this.pending = null;
-    if (!q) return this.hold(image, age);
+    const sharp = sharpness(image);
+    const blurred = sharp > 0 && sharp < this.sharp * 0.35;
+    if (!q || (!this.pose && match?.weak))
+      return this.hold(image, age, blurred);
+    if (this.raw && this.pose && match) {
+      const delta = movement(this.raw, q);
+      if (blurred || match.weak || (match.partial && delta <= 3)) {
+        // Nunca realimentar ni el filtro ni la referencia con una estimación
+        // dudosa, aunque se repita durante muchos fotogramas.
+        if (delta > jump) return this.hold(image, age);
+        this.seenAt = now;
+        return {
+          status:
+            !blurred && !match.weak && delta <= 0.75 ? "anchored" : "holding",
+          quad: this.pose,
+        };
+      }
+    }
     if (!this.raw || movement(this.raw, q) > jump) {
       if (!pending || movement(pending, q) > Math.max(4, jump * 0.4)) {
         this.pending = q;
@@ -154,6 +190,7 @@ export class WebSurfaceTracker implements SurfaceTracker {
     this.lost = 0;
     this.seenAt = now;
     this.reliable = image;
+    this.sharp = sharp;
     this.remembered = this.raw = q;
     this.pose = this.pose ? smooth(this.pose, q) : q;
     return this.uncertain

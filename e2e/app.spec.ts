@@ -1336,9 +1336,7 @@ test("Proyector solicita la cámara trasera y detiene todas las pistas al cambia
   );
   await expect(body).toHaveAttribute("data-playing", "1");
   await expect(
-    dialog.getByText(
-      "Apoya el teléfono sobre un vaso, libros o trípode para calcar sobre el papel",
-    ),
+    dialog.getByText(/Apoya el móvil a 25–30 cm del papel/),
   ).toBeVisible();
   await expect(dialog.getByRole("slider")).toHaveCount(3);
   const zoom = dialog.getByRole("group", { name: "Zoom de cámara" });
